@@ -780,3 +780,28 @@ test('CP55 HU13: costo de mano de obra por obra a partir de las planillas regist
   assert.deepEqual(reg.rows.map((x) => x.registrado_por), ['admin'], 'el registro guarda quién lo hizo');
   assert.equal((await agent.get('/api/planillas/costos?desde=2026-13-01')).status, 400);
 });
+
+// ---------- HU15 · publicación en la nube ----------
+test('CP56 nube: la función de Vercel prepara una base vacía, crea el administrador y atiende la API', async () => {
+  await pool.query('CREATE DATABASE cpad_nube');
+  process.env.DATABASE_URL = `postgres://cpad:cpad@localhost:${PORT}/cpad_nube`;
+  process.env.DATABASE_SSL = 'false';
+  process.env.CPAD_ADMIN_CLAVE = 'Nube2026cpad';
+  const handler = require('../../api/index.js');
+  const http = require('node:http');
+  const srv = http.createServer(handler);
+  try {
+    const a = request.agent(srv);
+    assert.equal((await a.get('/api/salud')).status, 200, 'la primera solicitud crea las tablas');
+    assert.equal((await a.get('/api/trabajadores')).status, 401, 'la API sigue exigiendo sesión');
+    const r = await a.post('/api/auth/ingresar').set('X-Forwarded-Proto', 'https').send({ usuario: 'admin', clave: 'Nube2026cpad' });
+    assert.equal(r.status, 200);
+    assert.match(r.headers['set-cookie'][0], /; Secure/, 'detrás de HTTPS la cookie se marca Secure');
+    // El agente de prueba usa HTTP, por lo que no reenvía una cookie Secure: se envía a mano
+    const obras = await request(srv).get('/api/obras').set('Cookie', r.headers['set-cookie'][0].split(';')[0]);
+    assert.equal(obras.status, 200);
+    assert.ok(obras.body.some((o) => o.codigo === 'IE0159'), 'se cargaron los datos maestros');
+  } finally {
+    srv.close();
+  }
+});

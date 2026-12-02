@@ -23,6 +23,7 @@ Scrum con un Sprint 0 de análisis (semanas 1 a 3) y sprints de dos semanas. Cad
 | [v0.8.1](../../tree/v0.8.1) | Sprint 4 · semana 11 | Importación de semanas pagadas al historial (HU11); horas extras de la semana siguiente («semana adentro»); DSCTO fuera de la boleta; 48 pruebas |
 | [v0.8.2](../../tree/v0.8.2) | Sprint 4 · semana 11 | Plantilla oficial en Excel para importar la planilla semanal, descargable desde la pantalla de importación |
 | [v0.9.0](../../tree/v0.9.0) | Sprint 5 · semana 12 | Usuarios y roles con inicio de sesión (HU14) y costo de mano de obra por obra (HU13) |
+| [v0.10.0](../../tree/v0.10.0) | Sprint 5 · semana 13 | Sistema preparado para publicarse en la nube: función de Vercel, base en Supabase con migración automática (HU15) |
 
 ## Estructura
 
@@ -47,3 +48,15 @@ cd ../cpad-web && npm install && npm run dev  # interfaz en http://localhost:517
 ```
 
 Los datos personales de los trabajadores de la obra no se publican en este repositorio.
+
+## Publicación en la nube (HU15)
+
+La interfaz se publica en Vercel como sitio estático y la API como una función sin servidor (`api/index.js`); la base de datos es PostgreSQL en Supabase. La configuración está en `vercel.json`.
+
+1. En Supabase, crear el proyecto (región São Paulo) y copiar la cadena de conexión del *pooler* de transacciones (puerto 6543).
+2. En Vercel, importar este repositorio y definir las variables de entorno:
+   - `DATABASE_URL`: la cadena de conexión de Supabase.
+   - `CPAD_ADMIN_CLAVE`: la clave inicial del usuario `admin` (mínimo 8 caracteres, con letras y números).
+3. Desplegar. En la primera solicitud la función crea las tablas y los datos maestros, y el usuario `admin`.
+
+Las credenciales nunca se guardan en el repositorio: solo existen como variables de entorno en Vercel.
