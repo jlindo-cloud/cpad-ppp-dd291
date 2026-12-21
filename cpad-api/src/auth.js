@@ -35,14 +35,14 @@ function validarClave(clave) {
 /**
  * Qué puede hacer cada rol. La lectura (GET) está permitida a todos los roles.
  *  - ADMINISTRADOR: todo, incluida la gestión de usuarios.
- *  - GERENTE: consulta todo y registra o anula la planilla semanal (la aprueba).
+ *  - GERENTE: consulta todo y registra o anula la planilla semanal y la mensual de empleados (las aprueba).
  *  - CONSULTA: solo lectura.
  */
 function permitido(rol, metodo, ruta) {
   if (ruta.startsWith('/api/usuarios')) return rol === 'ADMINISTRADOR';
   if (metodo === 'GET' || metodo === 'HEAD') return true;
   if (rol === 'ADMINISTRADOR') return true;
-  if (rol === 'GERENTE') return ruta.startsWith('/api/planillas/registro');
+  if (rol === 'GERENTE') return ruta.startsWith('/api/planillas/registro') || ruta.startsWith('/api/empleados/planilla/registro');
   return false;
 }
 

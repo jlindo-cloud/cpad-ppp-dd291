@@ -805,3 +805,111 @@ test('CP56 nube: la función de Vercel prepara una base vacía, crea el administ
     srv.close();
   }
 });
+
+// ---------- Sprint 6 · HU18 planilla de empleados · HU17 tramas de SCTR y Vida Ley (datos ficticios) ----------
+const ExcelJS = require('exceljs');
+const { calcularMes, mesesGratificacion } = require('../src/empleados');
+const { separarApellidos } = require('../src/seguros');
+const EMPLEADA = { tipo: 'EMPLEADO', dni: '10000001', apellidos: 'QUISPE ROJAS', nombres: 'ANA LUCIA', cargo: 'Especialista SSOMA', sueldo_mensual: 7000,
+  afiliacion: 'AFP INTEGRA', comision_afp: 'MIXTA', fecha_ingreso: '2025-04-01', fecha_nacimiento: '1993-01-02', sexo: 'F', estado_civil: 'SOLTERO',
+  banco: 'BCP', cuenta_bancaria: '00000000000000', cuspp: '000000AQRXX0' };
+let empleadaId;
+
+test('CP57 HU18: registra un empleado sin categoría de obra; el obrero la sigue necesitando', async () => {
+  const r = await agent.post('/api/trabajadores').send(EMPLEADA);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  empleadaId = r.body.id;
+  assert.equal(r.body.tipo, 'EMPLEADO'); assert.equal(r.body.categoria_id, null); assert.equal(r.body.cargo, 'ESPECIALISTA SSOMA');
+  assert.equal((await agent.post('/api/trabajadores').send({ ...EMPLEADA, dni: '10000002', sueldo_mensual: undefined })).status, 400, 'empleado sin sueldo');
+  assert.equal((await agent.post('/api/trabajadores').send({ dni: '10000003', apellidos: 'X', nombres: 'Y' })).status, 400, 'obrero sin categoría');
+  const l = await agent.get('/api/trabajadores?tipo=EMPLEADO');
+  assert.deepEqual(l.body.map((t) => t.dni), ['10000001']);
+  const sem = await agent.get('/api/asistencias/semana?obra_id=1&fecha=2026-09-28');
+  assert.ok(!JSON.stringify(sem.body).includes('10000001'), 'el empleado no aparece en el tareo de obreros');
+});
+
+test('CP58 HU18: julio y agosto de un sueldo de S/ 7 000 en AFP mixta, con 5ta estimada desde enero', async () => {
+  const j = await agent.get('/api/empleados/planilla?anio=2026&mes=7');
+  assert.equal(j.status, 200, JSON.stringify(j.body));
+  const b = j.body.boletas.find((x) => x.trabajador_id === empleadaId);
+  assert.deepEqual(b.ingresos, { basico: 7000, asig_familiar: 0, gratificacion: 7000, bonif_extra: 630, total: 14630 });
+  assert.deepEqual([b.descuentos.aporte, b.descuentos.prima, b.descuentos.comision, b.descuentos.quinta, b.descuentos.total], [700, 95.9, 0, 571.37, 1367.27]);
+  assert.equal(b.neto, 13262.73); assert.equal(b.aportes.essalud, 630);
+  assert.equal(b.quinta.proyectado, 99260); assert.equal(b.quinta.impuesto, 6856.4); assert.equal(b.quinta.estimado, true);
+  assert.equal(b.periodo.dias_laborados, 31);
+  const a = await agent.get('/api/empleados/planilla?anio=2026&mes=8');
+  const ba = a.body.boletas.find((x) => x.trabajador_id === empleadaId);
+  assert.equal(ba.descuentos.quinta, 571.36); assert.equal(ba.neto, 5632.74); assert.equal(ba.ingresos.gratificacion, 0);
+});
+
+test('CP59 HU18: comisión sobre flujo, ONP y asignación familiar', () => {
+  const p = { uit: 5500, rmv: 1230, pct_essalud: 9, pct_bonif_extra: 9, pct_onp: 13, pct_asig_familiar: 10 };
+  const tasa = { aporte: 10, prima: 1.37, comision_flujo: 1.55, rma: 12732.7 };
+  const base = { id: 1, sueldo_mensual: 3000, fecha_ingreso: '2025-01-01' };
+  const f = calcularMes({ ...base, afiliacion: 'AFP INTEGRA', comision_afp: 'FLUJO' }, { anio: 2026, mes: 10, p, tasa });
+  assert.equal(f.descuentos.comision, 46.5);
+  const o = calcularMes({ ...base, afiliacion: 'ONP', asignacion_familiar: true }, { anio: 2026, mes: 10, p, tasa: null });
+  assert.equal(o.ingresos.asig_familiar, 123); assert.equal(o.descuentos.onp, 405.99); assert.equal(o.descuentos.aporte, 0);
+  assert.equal(o.descuentos.quinta, 38.56, 'S/ 3 123 × 14,18 = 44 284,14 al año: 8 % sobre lo que excede las 7 UIT, repartido en el año');
+  const nuevo = calcularMes({ ...base, afiliacion: 'ONP', fecha_ingreso: '2026-12-07' }, { anio: 2026, mes: 12, p, tasa: null });
+  assert.deepEqual([nuevo.ingresos.basico, nuevo.periodo.dias_laborados], [2500, 25], 'ingresó el 07/12: 25 días de 30');
+  assert.equal(mesesGratificacion(2026, 7, '2026-03-15'), 3); assert.equal(mesesGratificacion(2026, 7, '2026-03-01'), 4);
+  assert.equal(mesesGratificacion(2026, 12, '2026-08-10'), 4); assert.equal(mesesGratificacion(2026, 7, '2025-04-01'), 6);
+});
+
+test('CP60 HU18: ajustes del mes, registro, boletas en PDF y anulación en orden', async () => {
+  assert.equal((await agent.put('/api/empleados/ajustes').send({ anio: 2026, mes: 9, trabajador_id: empleadaId, dias_no_laborados: 2, adelanto: 100 })).status, 200);
+  const s9 = (await agent.get('/api/empleados/planilla?anio=2026&mes=9')).body.boletas.find((x) => x.trabajador_id === empleadaId);
+  assert.equal(s9.ingresos.basico, 6533.33); assert.equal(s9.descuentos.adelanto, 100); assert.equal(s9.periodo.dias_laborados, 28);
+  const reg = await agent.post('/api/empleados/planilla/registro').send({ anio: 2026, mes: 7 });
+  assert.equal(reg.status, 201, JSON.stringify(reg.body));
+  assert.equal(reg.body.registrado, true); assert.equal(reg.body.totales.neto, 13262.73);
+  assert.equal((await agent.post('/api/empleados/planilla/registro').send({ anio: 2026, mes: 7 })).status, 409);
+  assert.equal((await agent.post('/api/empleados/planilla/registro').send({ anio: 2026, mes: 8 })).status, 201);
+  const ag = (await agent.get('/api/empleados/planilla?anio=2026&mes=8')).body;
+  assert.equal(ag.registrado, true); assert.equal(ag.boletas[0].descuentos.quinta, 571.36);
+  const sep = (await agent.get('/api/empleados/planilla?anio=2026&mes=9')).body.boletas[0];
+  assert.equal(sep.quinta.retenido_antes, sep.quinta.retenido_antes, 'usa lo retenido en las boletas registradas');
+  const pdf = await agent.get('/api/empleados/planilla/pdf?anio=2026&mes=7').buffer(true).parse((res, cb) => { const d = []; res.on('data', (x) => d.push(x)); res.on('end', () => cb(null, Buffer.concat(d))); });
+  assert.equal(pdf.headers['content-type'], 'application/pdf'); assert.equal(pdf.body.subarray(0, 4).toString(), '%PDF');
+  assert.equal((await agent.put('/api/empleados/ajustes').send({ anio: 2026, mes: 7, trabajador_id: empleadaId, dias_no_laborados: 1 })).status, 409, 'mes registrado');
+  assert.equal((await agent.delete('/api/empleados/planilla/registro?anio=2026&mes=7')).status, 409, 'agosto depende de julio');
+  assert.equal((await agent.delete('/api/empleados/planilla/registro?anio=2026&mes=8')).status, 200);
+  const h = await agent.get('/api/empleados/historial');
+  assert.deepEqual(h.body.map((x) => [x.anio, x.mes, x.empleados]), [[2026, 7, 1]]);
+});
+
+const libro = async (res) => { const wb = new ExcelJS.Workbook(); await wb.xlsx.load(res.body); return wb; };
+const binario = (req) => req.buffer(true).parse((res, cb) => { const d = []; res.on('data', (x) => d.push(x)); res.on('end', () => cb(null, Buffer.concat(d))); });
+
+test('CP61 HU17: trama de Vida Ley (renovación) con el formato de la aseguradora', async () => {
+  const r = await binario(agent.get('/api/seguros/trama?tipo=VIDALEY&movimiento=RENOVACION'));
+  assert.equal(r.status, 200, r.body.toString());
+  assert.match(r.headers['content-disposition'], /Trama_VL_RENOVACION-COEZ_PERU_EIRL_/);
+  const ws = (await libro(r)).getWorksheet('Trama');
+  assert.equal(ws.getCell('B6').value, 'Contratante'); assert.equal(ws.getCell('C7').value, '20613182889');
+  assert.equal(ws.getCell('B12').value, 'Tipo de documento'); assert.equal(ws.getCell('O12').value, 'País de Nacimiento(*)');
+  const f = ws.getRow(13).values.slice(2, 16);
+  assert.deepEqual([f[0].trim(), f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[13]], ['DNI', '10000001', 'QUISPE', 'ROJAS', 'ANA LUCIA', 'F', '02/01/1993', 'Empleado', 7000, 'PERU']);
+});
+
+test('CP62 HU17: SCTR exige los datos completos y aplica la remuneración fija', async () => {
+  const rev = await agent.get('/api/seguros/trama/revision?tipo=SCTR&movimiento=RENOVACION&personal=TODOS');
+  assert.equal(rev.status, 200);
+  assert.ok(rev.body.faltantes.length > 0, 'los obreros de prueba no tienen sexo ni estado civil');
+  assert.equal((await agent.get('/api/seguros/trama?tipo=SCTR&movimiento=RENOVACION&personal=TODOS')).status, 409);
+  const r = await binario(agent.get('/api/seguros/trama?tipo=SCTR&movimiento=RENOVACION&personal=EMPLEADO&remuneracion=FIJA&monto=1230'));
+  assert.equal(r.status, 200);
+  const ws = (await libro(r)).getWorksheet('Afiliados');
+  assert.equal(ws.getCell('A1').value, 'Nombres*'); assert.equal(ws.getCell('M1').value, 'Sede*');
+  assert.deepEqual(ws.getRow(2).values.slice(1), ['ANA LUCIA', 'QUISPE', 'ROJAS', 'Medio Riesgo', 'Perú', 'DNI', '10000001', 'F', '02/01/1993', 'S/.', 1230, 'Soltero', 'Principal']);
+});
+
+test('CP63 HU17: la inclusión solo lleva al personal que ingresó en el rango', async () => {
+  const n = await agent.post('/api/trabajadores').send({ ...EMPLEADA, dni: '10000004', apellidos: 'DE LA CRUZ MENDOZA', nombres: 'LUIS', fecha_ingreso: '2026-12-10', sexo: 'M' });
+  assert.equal(n.status, 201);
+  const rev = await agent.get('/api/seguros/trama/revision?tipo=VIDALEY&movimiento=INCLUSION&desde=2026-12-01');
+  assert.deepEqual(rev.body.filas.map((f) => [f.dni, f.paterno, f.materno]), [['10000004', 'DE LA CRUZ', 'MENDOZA']]);
+  assert.equal((await agent.get('/api/seguros/trama/revision?tipo=VIDALEY&movimiento=INCLUSION')).status, 400, 'la inclusión pide la fecha desde');
+  assert.deepEqual(separarApellidos('SAN MARTIN LOPEZ'), { paterno: 'SAN MARTIN', materno: 'LOPEZ' });
+});

@@ -24,6 +24,7 @@ Scrum con un Sprint 0 de análisis (semanas 1 a 3) y sprints de dos semanas. Cad
 | [v0.8.2](../../tree/v0.8.2) | Sprint 4 · semana 11 | Plantilla oficial en Excel para importar la planilla semanal, descargable desde la pantalla de importación |
 | [v0.9.0](../../tree/v0.9.0) | Sprint 5 · semana 12 | Usuarios y roles con inicio de sesión (HU14) y costo de mano de obra por obra (HU13) |
 | [v0.10.0](../../tree/v0.10.0) | Sprint 5 · semana 13 | Sistema preparado para publicarse en la nube: función de Vercel, base en Supabase con migración automática (HU15) |
+| [v0.11.0](../../tree/v0.11.0) | Sprint 6 · semana 14 | Planilla mensual de empleados con AFP/ONP, gratificaciones y renta de 5ta (HU18); tramas de SCTR y Vida Ley para renovación e inclusión (HU17); panel de la obra; ficha completa del trabajador |
 
 ## Estructura
 

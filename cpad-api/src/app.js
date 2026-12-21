@@ -67,11 +67,23 @@ function validarTrabajador(body) {
     apellidos: text(body.apellidos, 'apellidos', 100, errors),
     nombres: text(body.nombres, 'nombres', 100, errors),
   };
+  // Sprint 6 · HU18: el empleado (planilla mensual) no tiene categoría ni especialidad de obra
+  const tipo = String(body.tipo || 'OBRERO').trim().toUpperCase();
+  if (!['OBRERO', 'EMPLEADO'].includes(tipo)) errors.push('tipo debe ser OBRERO o EMPLEADO');
+  t.tipo = tipo;
   for (const f of ['categoria_id', 'especialidad_id']) {
     const n = Number(body[f]);
+    if (tipo === 'EMPLEADO' && (body[f] === undefined || body[f] === null || body[f] === '')) { t[f] = null; continue; }
     if (!Number.isInteger(n) || n <= 0) errors.push(`${f} es obligatorio y debe ser un entero positivo`);
     else t[f] = n;
   }
+  if (tipo === 'EMPLEADO') {
+    const sm = Number(body.sueldo_mensual);
+    if (!(sm > 0) || sm > 999999) errors.push('sueldo_mensual es obligatorio para el empleado');
+    else t.sueldo_mensual = Math.round(sm * 100) / 100;
+    t.cargo = text(body.cargo, 'cargo', 80, errors);
+    if (t.cargo) t.cargo = t.cargo.toUpperCase();
+  } else { t.sueldo_mensual = null; }
   if (body.obra_id !== undefined && body.obra_id !== null) {
     const n = Number(body.obra_id);
     if (!Number.isInteger(n) || n <= 0) errors.push('obra_id debe ser un entero positivo');
@@ -109,6 +121,31 @@ function validarTrabajador(body) {
     const v = String(body.afiliacion || 'ONP').trim().toUpperCase();
     if (!/^(ONP|AFP [A-Z ]{2,15})$/.test(v)) errors.push('afiliacion debe ser ONP o el nombre de la AFP');
     else t.afiliacion = v;
+  }
+  if (has('comision_afp')) {
+    const v = String(body.comision_afp || 'MIXTA').toUpperCase();
+    if (!['MIXTA', 'FLUJO'].includes(v)) errors.push('comision_afp debe ser MIXTA o FLUJO'); else t.comision_afp = v;
+  }
+  if (has('asignacion_familiar')) t.asignacion_familiar = body.asignacion_familiar === true || body.asignacion_familiar === 'true';
+  if (has('sexo')) {
+    const v = String(body.sexo || '').toUpperCase();
+    if (v && !['M', 'F'].includes(v)) errors.push('sexo debe ser M o F'); else t.sexo = v || null;
+  }
+  if (has('estado_civil')) {
+    const v = String(body.estado_civil || '').toUpperCase();
+    if (v && !['SOLTERO', 'CASADO', 'CONVIVIENTE', 'DIVORCIADO', 'VIUDO'].includes(v)) errors.push('estado_civil no es válido'); else t.estado_civil = v || null;
+  }
+  if (has('correo')) {
+    const v = String(body.correo || '').trim().toLowerCase();
+    if (v && (v.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))) errors.push('correo no es válido'); else t.correo = v || null;
+  }
+  if (has('celular')) {
+    const v = String(body.celular || '').replace(/[\s-]/g, '');
+    if (v && !/^\+?\d{6,15}$/.test(v)) errors.push('celular no es válido'); else t.celular = v || null;
+  }
+  if (has('pais_nacimiento')) {
+    const v = String(body.pais_nacimiento || 'PERU').trim().toUpperCase();
+    if (v.length > 60) errors.push('pais_nacimiento admite como máximo 60 caracteres'); else t.pais_nacimiento = v || 'PERU';
   }
   if (t.apellidos) t.apellidos = t.apellidos.toUpperCase();
   if (t.nombres) t.nombres = t.nombres.toUpperCase();
@@ -179,7 +216,7 @@ function createApp(pool, { staticDir } = {}) {
 
   app.get('/api/salud', ah(async (_req, res) => {
     await pool.query('SELECT 1');
-    res.json({ estado: 'ok', servicio: 'cpad-api', version: '0.10.0' });
+    res.json({ estado: 'ok', servicio: 'cpad-api', version: '0.11.0' });
   }));
 
   app.use('/api/categorias', crud(pool, 'categoria', validarCatalogo, { order: 'nombre' }));
@@ -235,6 +272,7 @@ function createApp(pool, { staticDir } = {}) {
     select: SEL_TRAB,
     filters: (q) => {
       const where = [], params = [];
+      if (q.tipo) { params.push(String(q.tipo).toUpperCase()); where.push(`trabajador.tipo = $${params.length}`); }
       for (const f of ['obra_id', 'categoria_id', 'especialidad_id']) {
         if (q[f] !== undefined) { params.push(Number(q[f])); where.push(`trabajador.${f} = $${params.length}`); }
       }
@@ -251,6 +289,8 @@ function createApp(pool, { staticDir } = {}) {
   const planillas = require('./planilla')(pool, { HttpError, ah, resumenSemana: asistencias.resumenSemana, obraActiva: asistencias.obraActiva });
   app.use('/api/importaciones', require('./importacion')(pool, { HttpError, ah, planillas }));
   app.use('/api/planillas', planillas);
+  app.use('/api/empleados', require('./empleados')(pool, { HttpError, ah }));
+  app.use('/api/seguros', require('./seguros')(pool, { HttpError, ah }));
 
   // En la beta, la misma aplicación sirve la interfaz web ya compilada
   if (staticDir) {
@@ -275,8 +315,8 @@ function createApp(pool, { staticDir } = {}) {
 
 const SEL_TRAB = `SELECT trabajador.*, categoria.nombre AS categoria, especialidad.nombre AS especialidad, obra.codigo AS obra
   FROM trabajador
-  JOIN categoria ON categoria.id = trabajador.categoria_id
-  JOIN especialidad ON especialidad.id = trabajador.especialidad_id
+  LEFT JOIN categoria ON categoria.id = trabajador.categoria_id
+  LEFT JOIN especialidad ON especialidad.id = trabajador.especialidad_id
   LEFT JOIN obra ON obra.id = trabajador.obra_id`;
 
 module.exports = { createApp, HttpError };

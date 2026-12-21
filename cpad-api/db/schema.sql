@@ -226,3 +226,76 @@ CREATE TABLE IF NOT EXISTS sesion (
 CREATE INDEX IF NOT EXISTS ix_sesion_usuario ON sesion(usuario_id);
 -- Trazabilidad: quién registró cada planilla semanal
 ALTER TABLE planilla_registro ADD COLUMN IF NOT EXISTS registrado_por VARCHAR(40);
+
+-- Sprint 6 · HU18: planilla mensual de empleados (régimen general, D. Leg. 728)
+-- HU17: datos que piden las tramas de SCTR y Vida Ley
+ALTER TABLE trabajador ALTER COLUMN categoria_id DROP NOT NULL;
+ALTER TABLE trabajador ALTER COLUMN especialidad_id DROP NOT NULL;
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS tipo VARCHAR(8) NOT NULL DEFAULT 'OBRERO';
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS cargo VARCHAR(80);
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS sueldo_mensual NUMERIC(10,2);
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS comision_afp VARCHAR(5) NOT NULL DEFAULT 'MIXTA';
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS asignacion_familiar BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS sexo CHAR(1);
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS estado_civil VARCHAR(12);
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS correo VARCHAR(100);
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS celular VARCHAR(15);
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS pais_nacimiento VARCHAR(60) NOT NULL DEFAULT 'PERU';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_trabajador_tipo') THEN
+    ALTER TABLE trabajador ADD CONSTRAINT ck_trabajador_tipo CHECK (
+      (tipo = 'OBRERO' AND categoria_id IS NOT NULL AND especialidad_id IS NOT NULL)
+      OR (tipo = 'EMPLEADO' AND sueldo_mensual > 0));
+    ALTER TABLE trabajador ADD CONSTRAINT ck_trabajador_datos CHECK (
+      comision_afp IN ('MIXTA', 'FLUJO') AND (sexo IS NULL OR sexo IN ('M', 'F'))
+      AND (estado_civil IS NULL OR estado_civil IN ('SOLTERO', 'CASADO', 'CONVIVIENTE', 'DIVORCIADO', 'VIUDO')));
+  END IF;
+END $$;
+
+-- Tasas del sistema privado de pensiones publicadas por la SBS, por AFP y mes de devengue
+CREATE TABLE IF NOT EXISTS tasa_afp (
+  afp             VARCHAR(15) NOT NULL,
+  vigente_desde   DATE NOT NULL,
+  aporte          NUMERIC(5,2) NOT NULL,
+  prima           NUMERIC(5,2) NOT NULL,
+  comision_flujo  NUMERIC(5,2) NOT NULL,
+  rma             NUMERIC(10,2) NOT NULL,   -- remuneración máxima asegurable (tope de la prima)
+  PRIMARY KEY (afp, vigente_desde)
+);
+-- UIT, RMV y porcentajes de la planilla de empleados, con fecha de vigencia
+CREATE TABLE IF NOT EXISTS parametro_empleado (
+  vigente_desde      DATE PRIMARY KEY,
+  uit                NUMERIC(10,2) NOT NULL,
+  rmv                NUMERIC(10,2) NOT NULL,
+  pct_essalud        NUMERIC(5,2) NOT NULL,
+  pct_bonif_extra    NUMERIC(5,2) NOT NULL,   -- Ley 30334, sobre la gratificación
+  pct_onp            NUMERIC(5,2) NOT NULL,
+  pct_asig_familiar  NUMERIC(5,2) NOT NULL    -- sobre la RMV
+);
+-- Días no laborados y adelantos del mes, por empleado
+CREATE TABLE IF NOT EXISTS ajuste_mensual (
+  anio               INTEGER NOT NULL,
+  mes                INTEGER NOT NULL CHECK (mes BETWEEN 1 AND 12),
+  trabajador_id      INTEGER NOT NULL REFERENCES trabajador(id),
+  dias_no_laborados  INTEGER NOT NULL DEFAULT 0 CHECK (dias_no_laborados BETWEEN 0 AND 30),
+  adelanto           NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (adelanto >= 0),
+  PRIMARY KEY (anio, mes, trabajador_id)
+);
+-- Planilla mensual registrada: las boletas quedan como se emitieron
+CREATE TABLE IF NOT EXISTS planilla_mensual (
+  anio            INTEGER NOT NULL,
+  mes             INTEGER NOT NULL CHECK (mes BETWEEN 1 AND 12),
+  empresa         JSONB NOT NULL,
+  registrado_en   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  registrado_por  VARCHAR(40),
+  PRIMARY KEY (anio, mes)
+);
+CREATE TABLE IF NOT EXISTS boleta_mensual (
+  anio            INTEGER NOT NULL,
+  mes             INTEGER NOT NULL,
+  trabajador_id   INTEGER NOT NULL REFERENCES trabajador(id),
+  neto            NUMERIC(10,2) NOT NULL,
+  datos           JSONB NOT NULL,
+  PRIMARY KEY (anio, mes, trabajador_id),
+  FOREIGN KEY (anio, mes) REFERENCES planilla_mensual(anio, mes) ON DELETE CASCADE
+);

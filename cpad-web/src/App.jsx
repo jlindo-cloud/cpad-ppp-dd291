@@ -7,6 +7,9 @@ import Planilla from './Planilla.jsx';
 import Historial from './Historial.jsx';
 import Importar from './Importar.jsx';
 import Costos from './Costos.jsx';
+import Panel from './Panel.jsx';
+import Empleados from './Empleados.jsx';
+import Seguros from './Seguros.jsx';
 import Usuarios, { ROLES } from './Usuarios.jsx';
 import Ingreso from './Ingreso.jsx';
 import { Aviso, Icono } from './ui.jsx';
@@ -14,6 +17,9 @@ import { api } from './api.js';
 import { hoyLima } from './fechas.js';
 
 const GRUPOS = [
+  { nombre: 'Inicio', secciones: [
+    { id: 'inicio', nombre: 'Panel de la obra', icono: 'inicio', Componente: Panel },
+  ] },
   { nombre: 'Asistencia', secciones: [
     { id: 'tareo', nombre: 'Tareo diario', icono: 'tareo', Componente: Tareo },
     { id: 'semana', nombre: 'Resumen semanal', icono: 'semana', Componente: Semana },
@@ -22,6 +28,10 @@ const GRUPOS = [
     { id: 'planilla', nombre: 'Planilla semanal', icono: 'planilla', Componente: Planilla },
     { id: 'historial', nombre: 'Historial de boletas', icono: 'historial', Componente: Historial },
     { id: 'costos', nombre: 'Costo por obra', icono: 'costo', Componente: Costos },
+  ] },
+  { nombre: 'Empleados', secciones: [
+    { id: 'empleados', nombre: 'Planilla de empleados', icono: 'maletin', Componente: Empleados },
+    { id: 'seguros', nombre: 'SCTR y Vida Ley', icono: 'escudo', Componente: Seguros, roles: ['ADMINISTRADOR', 'GERENTE'] },
   ] },
   { nombre: 'Maestros', secciones: [
     { id: 'trabajadores', nombre: 'Trabajadores', icono: 'trabajadores', Componente: Trabajadores },
@@ -55,7 +65,7 @@ function Aplicacion({ usuario, salir }) {
   const grupos = GRUPOS.map((g) => ({ ...g, secciones: g.secciones.filter((s) => !s.roles || s.roles.includes(usuario.rol)) })).filter((g) => g.secciones.length);
   const visibles = grupos.flatMap((g) => g.secciones);
   const inicial = q.get('seccion');
-  const [actual, setActual] = useState(visibles.some((s) => s.id === inicial) ? inicial : 'tareo');
+  const [actual, setActual] = useState(visibles.some((s) => s.id === inicial) ? inicial : 'inicio');
   // La obra y la fecha elegidas se comparten entre el tareo y el resumen semanal
   const [obras, setObras] = useState([]);
   const [obraId, setObraId] = useState('');
@@ -77,7 +87,7 @@ function Aplicacion({ usuario, salir }) {
           </div>
           <div className="leading-tight">
             <div className="marca text-[17px]">CPAD</div>
-            <div className="text-[12px] text-white/55">Asistencia y planilla</div>
+            <div className="text-[12px] text-white/55">Asistencia y planillas</div>
           </div>
         </div>
         <div className="flex gap-1 overflow-x-auto px-3 pb-3 md:block md:flex-1 md:space-y-5 md:pb-0">
@@ -112,7 +122,7 @@ function Aplicacion({ usuario, salir }) {
             <button onClick={salir} title="Cerrar sesión" aria-label="Cerrar sesión" className="ml-auto grid size-8 place-items-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"><Icono n="salir" className="size-[18px]" /></button>
           </div>
           <div className="mt-3 text-white/80">COEZ PERÚ E.I.R.L.</div>
-          <div className="mt-0.5">Versión beta 0.10</div>
+          <div className="mt-0.5">Versión 0.11</div>
         </div>
         </div>
       </nav>

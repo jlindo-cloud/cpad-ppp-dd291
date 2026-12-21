@@ -20,6 +20,9 @@ const P = {
   costo: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   salir: 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3',
   llave: 'M15.5 7.5a3.5 3.5 0 1 1-4.9 3.2L4 17.3V20h2.7l.8-.8v-1.7h1.7l1.2-1.2v-1.7h1.7l.6-.6a3.5 3.5 0 0 1 3-6.5z',
+  maletin: 'M3 8h18v12H3zM8 8V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v3M3 13h18',
+  escudo: 'M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3zM9 12h6M12 9v6',
+  inicio: 'M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10',
   planilla: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8 7h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 18h8',
 };
 export function Icono({ n, className = 'size-4' }) {

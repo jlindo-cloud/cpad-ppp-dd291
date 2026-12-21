@@ -52,3 +52,16 @@ ON CONFLICT (id) DO NOTHING;
 UPDATE obra SET centro_costo = 'IE 0159 GLORIOSO 10 DE OCTUBRE' WHERE codigo = 'IE0159' AND centro_costo IS NULL;
 -- Numeración de semanas de la obra: la semana del 28/09/2026 es la semana 30 (boletas de la empresa)
 UPDATE obra SET semana_base = '2026-03-09' WHERE codigo = 'IE0159' AND semana_base IS NULL;
+
+-- Sprint 6 · HU18: tasas SBS 2026 (aporte 10 %, prima de seguros 1,37 %, comisión sobre flujo por AFP)
+INSERT INTO tasa_afp (afp, vigente_desde, aporte, prima, comision_flujo, rma)
+SELECT v.afp, v.desde, 10.00, 1.37, v.flujo, v.rma
+  FROM (VALUES ('HABITAT', 1.47), ('INTEGRA', 1.55), ('PRIMA', 1.60), ('PROFUTURO', 1.69)) AS a(afp, flujo)
+  CROSS JOIN (VALUES (DATE '2026-07-01', 12672.65), (DATE '2026-12-01', 12732.70)) AS r(desde, rma)
+  CROSS JOIN LATERAL (SELECT a.afp, r.desde, a.flujo, r.rma) v
+ON CONFLICT DO NOTHING;
+-- UIT 2026 (S/ 5 500) y RMV: S/ 1 130 hasta setiembre; S/ 1 230 desde el 01/10/2026 (D. S. 015-2026-TR)
+INSERT INTO parametro_empleado (vigente_desde, uit, rmv, pct_essalud, pct_bonif_extra, pct_onp, pct_asig_familiar) VALUES
+  ('2026-01-01', 5500, 1130, 9, 9, 13, 10),
+  ('2026-10-01', 5500, 1230, 9, 9, 13, 10)
+ON CONFLICT DO NOTHING;
