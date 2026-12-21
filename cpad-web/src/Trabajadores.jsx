@@ -91,6 +91,7 @@ function FichaTrabajador({ maestros, inicial, alGuardar, cancelar }) {
 const ESTADO = {
   nuevo: ['Nuevo', 'bg-[#eef6f1] text-[#1f5c39]'],
   actualiza: ['Actualiza datos', 'bg-[#eef3fb] text-[#1f4e8c]'],
+  reingreso: ['Reingreso', 'bg-[#fbf3e6] text-[#7a4c0b]'],
   sin_cambios: ['Sin cambios', 'bg-fondo text-tinta-2'],
   error: ['Error', 'bg-[#fcf0ed] text-coez-osc'],
 };
@@ -120,11 +121,11 @@ function CargaMasiva({ alGuardar }) {
     try {
       const r = await subir(archivo, '?confirmar=1');
       setArchivo(null); setVista(null);
-      alGuardar(`Carga masiva: ${r.registrados} trabajadores nuevos, ${r.actualizados} actualizados y ${r.sin_cambios} sin cambios.`);
+      alGuardar(`Carga masiva: ${r.registrados} trabajadores nuevos, ${r.actualizados} actualizados, ${r.reingresos} reingresos y ${r.sin_cambios} sin cambios.`);
     } catch (e) { setError(e.message); if (e.datos?.filas) setVista(e.datos); } finally { setOcupado(false); }
   }
   const r = vista?.resumen;
-  const puede = r && !r.errores && r.nuevos + r.actualiza > 0;
+  const puede = r && !r.errores && r.nuevos + r.actualiza + (r.reingresos || 0) > 0;
   return (
     <div className="mb-5 rounded-lg border border-linea-2 bg-hoja p-5 shadow-[0_1px_2px_rgba(29,42,54,0.06)]">
       <h2 className="titulo text-[17px]">Carga masiva de trabajadores</h2>
@@ -142,13 +143,13 @@ function CargaMasiva({ alGuardar }) {
         {archivo && <span className="text-[13px]">{archivo.name}</span>}
         {ocupado && <span className="text-[13px] text-tinta-2">Leyendo…</span>}
         {puede && <button onClick={confirmar} disabled={ocupado} className="btn-primario ml-auto">
-          <Icono n="ok" />Registrar {r.nuevos} nuevos y actualizar {r.actualiza}</button>}
+          <Icono n="ok" />Registrar {r.nuevos} nuevos, actualizar {r.actualiza}{r.reingresos ? ` y ${r.reingresos} reingresos` : ''}</button>}
       </div>
       {error && <Aviso tono="error" icono="alerta" className="mt-4">{error}</Aviso>}
       {vista && (
         <div className="mt-4 overflow-hidden rounded-lg border border-linea-2">
           <dl className="num grid grid-cols-2 border-b border-linea-2 md:grid-cols-4">
-            {[['Nuevos', r.nuevos], ['Actualizan datos', r.actualiza], ['Sin cambios', r.sin_cambios], ['Con error', r.errores]].map(([k, v], i) => (
+            {[['Nuevos', r.nuevos], ['Actualizan datos', r.actualiza + (r.reingresos || 0)], ['Sin cambios', r.sin_cambios], ['Con error', r.errores]].map(([k, v], i) => (
               <div key={k} className="border-linea px-4 py-3 [&:not(:first-child)]:border-l">
                 <dt className="text-[11.5px] text-tinta-2">{k}</dt>
                 <dd className={`titulo mt-0.5 text-[22px] leading-none ${i === 3 && v ? 'text-coez' : ''}`}>{v}</dd>
@@ -184,6 +185,83 @@ function CargaMasiva({ alGuardar }) {
   );
 }
 
+const dmy = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—');
+const hoy = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+
+/** Cese, reingreso e historial de periodos laborales de un trabajador. */
+function Vinculo({ t, modo, maestros, alGuardar, cerrar }) {
+  const [motivos, setMotivos] = useState([]);
+  const [periodos, setPeriodos] = useState(null);
+  const [f, setF] = useState({ fecha_cese: hoy(), motivo_cese: '', observacion: '', fecha_ingreso: hoy(), obra_id: t.obra_id ? String(t.obra_id) : '' });
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api.get('/trabajadores/motivos-cese').then(setMotivos);
+    api.get(`/trabajadores/${t.id}/periodos`).then(setPeriodos);
+  }, [t.id]);
+  const campo = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  async function enviar(e) {
+    e.preventDefault(); setError('');
+    try {
+      const r = modo === 'cese'
+        ? await api.post(`/trabajadores/${t.id}/cese`, { fecha_cese: f.fecha_cese, motivo_cese: f.motivo_cese, observacion: f.observacion })
+        : await api.post(`/trabajadores/${t.id}/reingreso`, { fecha_ingreso: f.fecha_ingreso, obra_id: f.obra_id || null });
+      alGuardar(`${t.apellidos}, ${t.nombres}: ${r.mensaje.toLowerCase()}.`);
+    } catch (err) { setError(err.message); }
+  }
+  const titulo = { cese: 'Registrar cese', reingreso: 'Registrar reingreso', historial: 'Historial laboral' }[modo];
+  return (
+    <div className="mb-5 rounded-lg border border-linea-2 bg-hoja p-5 shadow-[0_1px_2px_rgba(29,42,54,0.06)]">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-3">
+        <h2 className="titulo text-[17px]">{titulo}</h2>
+        <span className="dato-personal text-tinta-2">{t.apellidos}, {t.nombres} · DNI {t.dni}</span>
+        <button onClick={cerrar} className="btn-quieto ml-auto h-7 text-[13px]">Cerrar</button>
+      </div>
+      {modo === 'cese' && (
+        <form onSubmit={enviar} className="grid gap-4 md:grid-cols-6">
+          <Campo etiqueta="Fecha de cese (último día laborado) *" className="md:col-span-2"><input type="date" required value={f.fecha_cese} onChange={campo('fecha_cese')} className="campo w-full" /></Campo>
+          <Campo etiqueta="Motivo *" className="md:col-span-2">
+            <select required value={f.motivo_cese} onChange={campo('motivo_cese')} className="campo w-full">
+              <option value="">Elegir…</option>{motivos.map((m) => <option key={m} value={m}>{m.charAt(0) + m.slice(1).toLowerCase()}</option>)}
+            </select>
+          </Campo>
+          <Campo etiqueta="Observación" className="md:col-span-2"><input value={f.observacion} onChange={campo('observacion')} maxLength={200} className="campo w-full" /></Campo>
+          <p className="text-[12.5px] text-tinta-2 md:col-span-4">Desde el día siguiente deja de aparecer en el tareo y en la planilla; su historial y sus boletas se conservan. Si vuelve, se registra su reingreso con una nueva fecha de ingreso.</p>
+          <div className="flex items-end md:col-span-2 md:justify-end"><button className="btn-primario">Registrar cese</button></div>
+        </form>
+      )}
+      {modo === 'reingreso' && (
+        <form onSubmit={enviar} className="grid gap-4 md:grid-cols-6">
+          <Campo etiqueta="Nueva fecha de ingreso *" className="md:col-span-2"><input type="date" required value={f.fecha_ingreso} onChange={campo('fecha_ingreso')} className="campo w-full" /></Campo>
+          {t.tipo !== 'EMPLEADO' && (
+            <Campo etiqueta="Obra" className="md:col-span-2">
+              <select value={f.obra_id} onChange={campo('obra_id')} className="campo w-full">
+                <option value="">La misma</option>{maestros?.obras.map((o) => <option key={o.id} value={o.id}>{o.codigo} · {o.nombre}</option>)}
+              </select>
+            </Campo>
+          )}
+          <div className="flex items-end md:col-span-2 md:justify-end"><button className="btn-primario">Registrar reingreso</button></div>
+          <p className="text-[12.5px] text-tinta-2 md:col-span-6">Se abre un periodo nuevo: su antigüedad, la gratificación y las tramas de inclusión del SCTR y Vida Ley se cuentan desde esta fecha. Revisa su categoría, cuenta y pensión con “Editar ficha”.</p>
+        </form>
+      )}
+      {error && <Aviso tono="error" icono="alerta" className="mt-4">{error}</Aviso>}
+      {periodos && (
+        <table className="tabla mt-4 w-full">
+          <thead><tr><th>Periodo</th><th>Ingreso</th><th>Cese</th><th>Motivo</th><th>Observación</th></tr></thead>
+          <tbody>
+            {periodos.map((p, i) => (
+              <tr key={p.id}><td className="num">{periodos.length - i}</td><td className="num">{dmy(p.fecha_ingreso)}</td>
+                <td className="num">{p.fecha_cese ? dmy(p.fecha_cese) : <span className="text-[#1f5c39]">Vigente</span>}</td>
+                <td className="text-[13px]">{p.motivo_cese ? p.motivo_cese.charAt(0) + p.motivo_cese.slice(1).toLowerCase() : '—'}</td>
+                <td className="text-[13px]">{p.observacion || '—'}</td></tr>
+            ))}
+            {!periodos.length && <tr><td colSpan="5" className="py-4 text-center text-tinta-2">Sin fecha de ingreso registrada.</td></tr>}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 export default function Trabajadores() {
   const [filas, setFilas] = useState([]);
   const [q, setQ] = useState('');
@@ -193,6 +271,8 @@ export default function Trabajadores() {
   const [version, setVersion] = useState(0);
   const [editando, setEditando] = useState(null);
   const [tipo, setTipo] = useState('');
+  const [estado, setEstado] = useState('true');
+  const [vinculo, setVinculo] = useState(null); // { t, modo }
 
   useEffect(() => {
     Promise.all([api.get('/categorias?activo=true'), api.get('/especialidades?activo=true'), api.get('/obras?activo=true')])
@@ -200,16 +280,14 @@ export default function Trabajadores() {
   }, []);
   useEffect(() => {
     const t = setTimeout(() => {
-      api.get('/trabajadores?activo=true' + (tipo ? '&tipo=' + tipo : '') + (q ? '&q=' + encodeURIComponent(q) : '')).then(setFilas).catch((e) => setAviso(e.message));
+      api.get('/trabajadores?' + (estado ? 'activo=' + estado : '') + (tipo ? '&tipo=' + tipo : '') + (q ? '&q=' + encodeURIComponent(q) : '')).then(setFilas).catch((e) => setAviso(e.message));
     }, 200);
     return () => clearTimeout(t);
-  }, [q, tipo, version]);
+  }, [q, tipo, estado, version]);
 
-  const listo = (msg) => { setAviso(msg); setEditando(null); setVersion((v) => v + 1); };
-  async function darDeBaja(t) {
-    if (!confirm(`¿Dar de baja a ${t.apellidos}, ${t.nombres}? Dejará de aparecer en el tareo, pero se conserva su historial.`)) return;
-    await api.del(`/trabajadores/${t.id}`); listo('Trabajador dado de baja.');
-  }
+  const listo = (msg) => { setAviso(msg); setEditando(null); setVinculo(null); setVersion((v) => v + 1); };
+  const abrir = (t, modo) => { setEditando(null); setVinculo({ t, modo }); window.scrollTo(0, 0); };
+  const etiqueta = { true: 'activos', false: 'cesados', '': 'registrados' }[estado];
   const boton = (id, texto, icono) => (
     <button onClick={() => setPanel(panel === id ? '' : id)} aria-expanded={panel === id}
       className={panel === id ? 'btn border border-tinta bg-tinta text-white' : 'btn-secundario'}><Icono n={icono} />{texto}</button>
@@ -217,7 +295,7 @@ export default function Trabajadores() {
 
   return (
     <section>
-      <Encabezado titulo="Trabajadores" detalle={`${filas.length} trabajadores activos${q ? ' que coinciden con la búsqueda' : ''}`}>
+      <Encabezado titulo="Trabajadores" detalle={`${filas.length} trabajadores ${etiqueta}${q ? ' que coinciden con la búsqueda' : ''}`}>
         <div className="flex flex-wrap items-center gap-2">
           {boton('nuevo', 'Nuevo trabajador', 'mas')}
           {boton('carga', 'Carga masiva (Excel)', 'importar')}
@@ -227,19 +305,23 @@ export default function Trabajadores() {
       {maestros && panel === 'nuevo' && !editando && <FichaTrabajador maestros={maestros} alGuardar={listo} />}
       {maestros && editando && <FichaTrabajador key={editando.id} maestros={maestros} inicial={editando} alGuardar={listo} cancelar={() => setEditando(null)} />}
       {panel === 'carga' && <CargaMasiva alGuardar={listo} />}
+      {vinculo && <Vinculo key={vinculo.t.id + vinculo.modo} {...vinculo} maestros={maestros} alGuardar={listo} cerrar={() => setVinculo(null)} />}
       <div className="overflow-hidden rounded-lg border border-linea-2 bg-hoja shadow-[0_1px_2px_rgba(29,42,54,0.06)]">
         <div className="flex items-center gap-2 border-b border-linea-2 px-4 py-2.5">
           <Icono n="buscar" className="size-4 text-tinta-2" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por apellido o DNI" aria-label="Buscar por apellido o DNI"
             className="h-8 w-full max-w-sm bg-transparent outline-none placeholder:text-tinta-2/60" />
-          <select value={tipo} onChange={(e) => setTipo(e.target.value)} aria-label="Tipo de trabajador" className="campo ml-auto h-8">
+          <select value={estado} onChange={(e) => setEstado(e.target.value)} aria-label="Situación" className="campo ml-auto h-8">
+            <option value="true">Activos</option><option value="false">Cesados</option><option value="">Todos</option>
+          </select>
+          <select value={tipo} onChange={(e) => setTipo(e.target.value)} aria-label="Tipo de trabajador" className="campo h-8">
             <option value="">Obreros y empleados</option><option value="OBRERO">Solo obreros</option><option value="EMPLEADO">Solo empleados</option>
           </select>
         </div>
         <div className="overflow-x-auto">
         <table className="tabla w-full">
           <thead>
-            <tr><th className="w-10 text-right">N.°</th><th>Apellidos y nombres</th><th>DNI</th><th>Categoría o cargo</th><th>Especialidad</th><th>Obra</th><th><span className="sr-only">Acciones</span></th></tr>
+            <tr><th className="w-10 text-right">N.°</th><th>Apellidos y nombres</th><th>DNI</th><th>Categoría o cargo</th><th>Especialidad</th><th>Obra</th><th>Situación</th><th><span className="sr-only">Acciones</span></th></tr>
           </thead>
           <tbody>
             {filas.map((t, i) => (
@@ -250,10 +332,18 @@ export default function Trabajadores() {
                 <td>{t.tipo === 'EMPLEADO' ? <span className="text-[13px]"><span className="mr-1.5 rounded bg-fondo px-1.5 py-0.5 text-[11px] font-semibold text-tinta-2">EMPLEADO</span>{t.cargo}</span> : <Categoria nombre={t.categoria} />}</td>
                 <td>{t.especialidad ? cap(t.especialidad) : '—'}</td>
                 <td className="num">{t.obra || '—'}</td>
-                <td className="whitespace-nowrap text-right"><button onClick={() => { setEditando(t); window.scrollTo(0, 0); }} className="btn-quieto mr-1 h-7 text-[13px] opacity-70 group-hover:opacity-100 focus:opacity-100">Editar ficha</button><button onClick={() => darDeBaja(t)} className="btn-quieto h-7 text-[13px] opacity-70 group-hover:opacity-100 focus:opacity-100">Dar de baja</button></td>
+                <td className="whitespace-nowrap text-[13px]">{t.activo
+                  ? <span className="text-[#1f5c39]">Activo{t.fecha_ingreso ? ` desde ${dmy(t.fecha_ingreso)}` : ''}</span>
+                  : <span className="text-coez-osc">Cesado {dmy(t.fecha_cese)}{t.motivo_cese ? ` · ${t.motivo_cese.charAt(0) + t.motivo_cese.slice(1).toLowerCase()}` : ''}</span>}</td>
+                <td className="whitespace-nowrap text-right">
+                  {[['Editar ficha', () => { setVinculo(null); setEditando(t); window.scrollTo(0, 0); }], ['Historial', () => abrir(t, 'historial')],
+                    t.activo ? ['Dar de baja', () => abrir(t, 'cese')] : ['Reingresar', () => abrir(t, 'reingreso')]].map(([txt, fn]) => (
+                    <button key={txt} onClick={fn} className="btn-quieto mr-1 h-7 text-[13px] opacity-70 group-hover:opacity-100 focus:opacity-100">{txt}</button>
+                  ))}
+                </td>
               </tr>
             ))}
-            {!filas.length && <tr><td colSpan="7" className="py-10 text-center text-tinta-2">No hay trabajadores que coincidan. Regístralos con “Nuevo trabajador” o con la “Carga masiva (Excel)”.</td></tr>}
+            {!filas.length && <tr><td colSpan="8" className="py-10 text-center text-tinta-2">No hay trabajadores que coincidan. Regístralos con “Nuevo trabajador” o con la “Carga masiva (Excel)”.</td></tr>}
           </tbody>
         </table>
         </div>

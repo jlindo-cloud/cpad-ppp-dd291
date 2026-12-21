@@ -70,9 +70,9 @@ module.exports = function asistenciaRouter(pool, { HttpError, ah }) {
     const inicio = lunes(fecha); const fin = sumar(inicio, 6); const hoy = hoyLima();
     const dias = Array.from({ length: 7 }, (_, i) => sumar(inicio, i));
     const { rows: trab } = await pool.query(`
-      SELECT t.id AS trabajador_id, t.dni, t.apellidos, t.nombres, t.fecha_ingreso, t.activo, c.nombre AS categoria
+      SELECT t.id AS trabajador_id, t.dni, t.apellidos, t.nombres, t.fecha_ingreso, t.fecha_cese, t.activo, c.nombre AS categoria
         FROM trabajador t JOIN categoria c ON c.id = t.categoria_id
-       WHERE (t.obra_id = $1 AND t.activo)
+       WHERE (t.obra_id = $1 AND (t.activo OR t.fecha_cese >= $2))
           OR t.id IN (SELECT trabajador_id FROM asistencia WHERE obra_id = $1 AND fecha BETWEEN $2 AND $3)
        ORDER BY (c.nombre <> 'CAPATAZ'), t.apellidos, t.nombres`, [obra.id, inicio, fin]);
     const { rows: regs } = await pool.query(
@@ -80,8 +80,8 @@ module.exports = function asistenciaRouter(pool, { HttpError, ah }) {
       [obra.id, inicio, fin]);
     const porClave = new Map(regs.map((x) => [x.trabajador_id + '|' + iso(x.fecha), x]));
     const filas = trab.map((t) => {
-      const ingreso = iso(t.fecha_ingreso);
-      const f = { trabajador_id: t.trabajador_id, dni: t.dni, apellidos: t.apellidos, nombres: t.nombres, categoria: t.categoria,
+      const ingreso = iso(t.fecha_ingreso); const cese = t.activo ? null : iso(t.fecha_cese);
+      const f = { trabajador_id: t.trabajador_id, dni: t.dni, apellidos: t.apellidos, nombres: t.nombres, categoria: t.categoria, fecha_cese: cese,
         dias: [], dias_asistidos: 0, faltas: 0, sin_marcar: 0, sin_salida: 0,
         horas_trabajadas: 0, sobretiempo_h: 0, horas_domingo: 0, tardanza_min: 0 };
       dias.forEach((d, i) => {
@@ -89,7 +89,8 @@ module.exports = function asistenciaRouter(pool, { HttpError, ah }) {
         const c = calcular(g ? { ...g, hora_ingreso: hhmm(g.hora_ingreso), hora_salida: hhmm(g.hora_salida) } : null, obra, d);
         const dia = { fecha: d, estado: g ? (g.asistio ? 'A' : 'F') : null, hora_ingreso: g ? hhmm(g.hora_ingreso) : null,
           hora_salida: g ? hhmm(g.hora_salida) : null, de_corrido: g ? g.de_corrido : false, observacion: g ? g.observacion : null, ...c };
-        dia.pendiente = !g && i < 6 && d <= hoy && (!ingreso || d >= ingreso);
+        dia.pendiente = !g && i < 6 && d <= hoy && (!ingreso || d >= ingreso) && (!cese || d <= cese);
+        if (cese && d > cese) dia.cesado = true;
         f.dias.push(dia);
         if (g && g.asistio) {
           if (i < 6) f.dias_asistidos += 1;
@@ -169,7 +170,7 @@ module.exports = function asistenciaRouter(pool, { HttpError, ah }) {
         JOIN categoria c ON c.id = t.categoria_id
         JOIN especialidad e ON e.id = t.especialidad_id
         LEFT JOIN asistencia a ON a.trabajador_id = t.id AND a.fecha = $2
-       WHERE t.obra_id = $1 AND t.activo
+       WHERE t.obra_id = $1 AND (t.activo OR t.fecha_cese >= $2)
        ORDER BY (c.nombre <> 'CAPATAZ'), t.apellidos, t.nombres`, [obra_id, fecha]);
     const filas = rows.map((x) => ({
       ...x, hora_ingreso: hhmm(x.hora_ingreso), hora_salida: hhmm(x.hora_salida), registrado: x.asistencia_id != null,
@@ -200,12 +201,12 @@ module.exports = function asistenciaRouter(pool, { HttpError, ah }) {
     if (await cierre(obra_id, fecha)) throw new HttpError(409, 'La semana de esa fecha está cerrada; reábrala para corregir la hoja');
     const registros = body.registros;
     if (!Array.isArray(registros) || !registros.length) throw new HttpError(400, 'Se requiere la lista "registros"');
-    const propios = new Set((await pool.query('SELECT id FROM trabajador WHERE obra_id = $1 AND activo', [obra_id])).rows.map((x) => x.id));
+    const propios = new Set((await pool.query('SELECT id FROM trabajador WHERE obra_id = $1 AND (activo OR fecha_cese >= $2)', [obra_id, fecha])).rows.map((x) => x.id));
     const errores = []; const vistos = new Set(); const limpios = [];
     registros.forEach((g, i) => {
       const e = []; const fila = i + 1;
       const tid = Number(g && g.trabajador_id);
-      if (!propios.has(tid)) e.push('el trabajador no pertenece a la obra o no está activo');
+      if (!propios.has(tid)) e.push('el trabajador no pertenece a la obra, no está activo o ya había cesado en esa fecha');
       if (vistos.has(tid)) e.push('trabajador repetido');
       vistos.add(tid);
       const asistio = g.asistio !== false;

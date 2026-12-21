@@ -216,7 +216,7 @@ function createApp(pool, { staticDir } = {}) {
 
   app.get('/api/salud', ah(async (_req, res) => {
     await pool.query('SELECT 1');
-    res.json({ estado: 'ok', servicio: 'cpad-api', version: '1.1.0' });
+    res.json({ estado: 'ok', servicio: 'cpad-api', version: '1.2.0' });
   }));
 
   app.use('/api/categorias', crud(pool, 'categoria', validarCatalogo, { order: 'nombre' }));
@@ -242,7 +242,7 @@ function createApp(pool, { staticDir } = {}) {
     filas.forEach((f, i) => {
       const errs = []; const fila = i + 1; const b = { ...(f || {}) };
       const up = (v) => String(v ?? '').trim().toUpperCase();
-      if (b.categoria !== undefined) { b.categoria_id = cats.get(up(b.categoria)); if (!b.categoria_id) errs.push(`categoria "${b.categoria}" no existe`); }
+      if (b.categoria !== undefined) { b.categoria_id = cats.get(up(b.categoria)) || (['AYUDANTE', 'PEÓN'].includes(up(b.categoria)) ? cats.get('PEON') : undefined); if (!b.categoria_id) errs.push(`categoria "${b.categoria}" no existe`); }
       if (b.especialidad !== undefined) { b.especialidad_id = esps.get(up(b.especialidad)); if (!b.especialidad_id) errs.push(`especialidad "${b.especialidad}" no existe`); }
       if (b.obra !== undefined && b.obra !== null && b.obra !== '') { b.obra_id = obras.get(String(b.obra).trim()); if (!b.obra_id) errs.push(`obra "${b.obra}" no existe`); }
       let t = null;
@@ -267,6 +267,7 @@ function createApp(pool, { staticDir } = {}) {
     } catch (e) { await cx.query('ROLLBACK'); throw e; } finally { cx.release(); }
     res.status(201).json({ insertados: validos.length });
   }));
+  trabajadores.use(require('./vinculo')(pool, { HttpError, ah }));
   trabajadores.use(crud(pool, 'trabajador', validarTrabajador, {
     order: 'trabajador.apellidos, trabajador.nombres',
     select: SEL_TRAB,

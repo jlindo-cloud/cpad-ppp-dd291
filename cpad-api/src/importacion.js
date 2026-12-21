@@ -7,7 +7,7 @@ const express = require('express');
 const { leerPlanilla, separarNombre, fecha, cuenta, texto, norm, valor } = require('./excel');
 const { calcularBoleta, numeroSemana } = require('./planilla');
 
-const CATEGORIA = { peon: 'AYUDANTE', ayudante: 'AYUDANTE' };
+const CATEGORIA = { peon: 'PEON', ayudante: 'PEON' };
 const CAMPOS = ['fecha_nacimiento', 'fecha_ingreso', 'banco', 'cuenta_bancaria', 'cci'];
 
 module.exports = function importacionRouter(pool, { HttpError, ah, planillas }) {
@@ -56,7 +56,8 @@ module.exports = function importacionRouter(pool, { HttpError, ah, planillas }) 
         ...d, banco, cuenta_bancaria: cta.v, cci: cci.v, errores, avisos, pago, errores_pago: errPago };
     });
     const { rows: ex } = await pool.query(`SELECT t.id, t.dni, t.apellidos, t.nombres, t.categoria_id, c.nombre AS categoria,
-        t.fecha_nacimiento, t.fecha_ingreso, t.banco, t.cuenta_bancaria, t.cci
+        t.fecha_nacimiento, t.fecha_ingreso, t.banco, t.cuenta_bancaria, t.cci, t.activo,
+        (SELECT COUNT(*)::int FROM periodo_laboral p WHERE p.trabajador_id = t.id) AS periodos
       FROM trabajador t JOIN categoria c ON c.id = t.categoria_id WHERE t.dni = ANY($1)`, [dnis.filter((x) => /^\d{8}$/.test(x))]);
     const exPor = new Map(ex.map((x) => [x.dni, x]));
     for (const f of filas) {
@@ -65,6 +66,10 @@ module.exports = function importacionRouter(pool, { HttpError, ah, planillas }) 
       if (!t) { f.estado = 'nuevo'; continue; }
       f.trabajador_id = t.id;
       f.cambios = CAMPOS.filter((k) => f[k] != null && String(f[k]) !== String(t[k] ?? ''));
+      if (f.cambios.includes('fecha_ingreso') && (!t.activo || t.periodos > 1)) {
+        f.cambios = f.cambios.filter((k) => k !== 'fecha_ingreso');
+        f.avisos.push('la fecha de ingreso no se cambia: el trabajador tiene ceses o reingresos registrados');
+      }
       if (t.categoria_id !== f.categoria_id) f.avisos.push(`en CPAD figura como ${t.categoria}; la categoría no se cambia desde la importación`);
       if (norm(`${t.apellidos} ${t.nombres}`) !== norm(`${f.apellidos} ${f.nombres}`)) f.avisos.push(`en CPAD figura como ${t.apellidos}, ${t.nombres}; el nombre no se cambia`);
       f.estado = f.cambios.length ? 'actualiza' : 'sin_cambios';

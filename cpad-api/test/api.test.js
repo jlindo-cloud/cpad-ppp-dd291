@@ -45,7 +45,7 @@ test('CP01 salud: la API responde y conecta con PostgreSQL', async () => {
 
 test('CP02 catálogos: categorías y especialidades iniciales cargadas', async () => {
   const c = await agent.get('/api/categorias');
-  assert.deepEqual(c.body.map((x) => x.nombre).sort(), ['AYUDANTE', 'CAPATAZ', 'OFICIAL', 'OPERARIO']);
+  assert.deepEqual(c.body.map((x) => x.nombre).sort(), ['CAPATAZ', 'OFICIAL', 'OPERARIO', 'PEON']);
   const e = await agent.get('/api/especialidades');
   assert.deepEqual(e.body.map((x) => x.nombre).sort(), ['ACERO', 'CONCRETO', 'ELECTRICIDAD', 'ENCOFRADO']);
 });
@@ -314,7 +314,7 @@ test('CP24 semana: resume por trabajador días, faltas, horas, sobretiempo y dom
 
 test('CP25 semana: no se cierra si hay días sin marcar o sin hora de salida', async () => {
   const lote = await agent.post('/api/trabajadores/lote').send({ trabajadores: [
-    { dni: '50000003', apellidos: 'Semana Tres', nombres: 'Ciro', categoria: 'AYUDANTE', especialidad: 'ELECTRICIDAD', obra: 'SEM01', fecha_ingreso: '2026-10-02' }] });
+    { dni: '50000003', apellidos: 'Semana Tres', nombres: 'Ciro', categoria: 'PEON', especialidad: 'ELECTRICIDAD', obra: 'SEM01', fecha_ingreso: '2026-10-02' }] });
   assert.equal(lote.status, 201);
   const c = (await agent.get('/api/trabajadores/dni/50000003')).body.id;
   const r = await agent.post('/api/asistencias/semana/cierre').send({ obra_id: S.obra, fecha: '2026-09-28' });
@@ -395,7 +395,7 @@ test('CP32 planilla: calcula al peón (ayudante) con el jornal de su tabla', asy
   assert.equal(r.status, 200);
   const c = (await agent.get('/api/trabajadores/dni/50000003')).body;
   const k = r.body.boletas.find((x) => x.trabajador_id === c.id);
-  assert.deepEqual([k.categoria_pago, k.jornal, k.sueldo_semanal, k.tarifa_hora_extra], ['AYUDANTE', 61.3, 600, 14]);
+  assert.deepEqual([k.categoria_pago, k.jornal, k.sueldo_semanal, k.tarifa_hora_extra], ['PEON', 61.3, 600, 14]);
 });
 
 test('CP33 planilla: calcula la semana cerrada con horas extras, depósito y categoría de pago especial', async () => {
@@ -411,7 +411,7 @@ test('CP33 planilla: calcula la semana cerrada con horas extras, depósito y cat
   assert.deepEqual([a.dias, a.horas_normales, a.horas_extras, a.neto, a.cuadre], [6, 48, 42.36, 1000, 'dominical']);
   assert.equal(Math.round((a.total_remuneracion - a.snp) * 100), 100000);
   const k = r.body.boletas.find((x) => x.trabajador_id === c.id);
-  assert.deepEqual([k.categoria_tareo, k.categoria_pago, k.jornal, k.sueldo_semanal], ['AYUDANTE', 'OPERARIO', 86.8, 950]);
+  assert.deepEqual([k.categoria_tareo, k.categoria_pago, k.jornal, k.sueldo_semanal], ['PEON', 'OPERARIO', 86.8, 950]);
   assert.equal(r.body.totales.trabajadores, 3);
 });
 
@@ -614,7 +614,7 @@ test('CP45 importación: vista previa del padrón desde el Excel de la empresa',
   assert.equal(f1.estado, 'actualiza');
   assert.ok(f1.cambios.includes('cci') && f1.cambios.includes('banco'));
   assert.deepEqual([f2.dni, f2.apellidos, f2.nombres, f2.categoria, f2.fecha_nacimiento, f2.fecha_ingreso, f2.banco],
-    ['01234567', 'DE LA CRUZ QUISPE', 'JUAN CARLOS', 'AYUDANTE', '1985-01-04', '2025-07-07', 'BCP']);
+    ['01234567', 'DE LA CRUZ QUISPE', 'JUAN CARLOS', 'PEON', '1985-01-04', '2025-07-07', 'BCP']);
   assert.match(f2.avisos.join(' '), /cero inicial/);
   assert.equal(f3.estado, 'nuevo');
   assert.equal(f4.estado, 'error');
@@ -948,7 +948,7 @@ test('CP65 Carga masiva: la plantilla trae las listas y la vista previa no regis
   ]);
   const v = await subirTrab(buf);
   assert.equal(v.status, 200, JSON.stringify(v.body));
-  assert.deepEqual(v.body.resumen, { filas: 2, nuevos: 2, actualiza: 0, sin_cambios: 0, errores: 0 });
+  assert.deepEqual(v.body.resumen, { filas: 2, nuevos: 2, actualiza: 0, reingresos: 0, sin_cambios: 0, errores: 0 });
   assert.equal(v.body.filas[1].dni, '03100002', 'completa el cero inicial');
   assert.equal((await agent.get('/api/trabajadores/dni/31000001')).status, 404, 'la vista previa no registra');
 });
@@ -975,4 +975,59 @@ test('CP66 Carga masiva: registra los nuevos, actualiza por DNI sin borrar datos
   assert.match(r.body.filas[0].errores.join(' '), /obra «NOEXISTE»/);
   assert.match(r.body.filas[0].errores.join(' '), /fecha de ingreso/);
   assert.equal((await agent.get('/api/trabajadores/dni/31000003')).status, 404);
+});
+
+// ---------- v1.2.0 · ceses, reingresos y categoría PEON ----------
+test('CP67 Cese: cierra el periodo, valida el tareo posterior y saca al trabajador del tareo desde el día siguiente', async () => {
+  const n = await agent.post('/api/trabajadores/lote').send({ trabajadores: [{ dni: '32000001', apellidos: 'CESE PRUEBA', nombres: 'ANA', categoria: 'PEON', especialidad: 'ELECTRICIDAD', obra: 'OBRA2', fecha_ingreso: '2026-12-07' }] });
+  assert.equal(n.status, 201, JSON.stringify(n.body));
+  const id = (await agent.get('/api/trabajadores/dni/32000001')).body.id;
+  assert.equal((await agent.get(`/api/trabajadores/${id}/periodos`)).body.length, 1);
+  const obra = (await agent.get('/api/obras?activo=true')).body.find((o) => o.codigo === 'OBRA2');
+  const otros = (await agent.get(`/api/asistencias?obra_id=${obra.id}&fecha=2026-12-09`)).body.filas.filter((f) => f.trabajador_id !== id);
+  const reg = (tid) => ({ trabajador_id: tid, asistio: true, hora_ingreso: '07:30', hora_salida: '17:00' });
+  const put = await agent.put('/api/asistencias').send({ obra_id: obra.id, fecha: '2026-12-09', registros: [reg(id), ...otros.map((f) => reg(f.trabajador_id))] });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const mal = await agent.post(`/api/trabajadores/${id}/cese`).send({ fecha_cese: '2026-12-08', motivo_cese: 'RENUNCIA' });
+  assert.equal(mal.status, 409, 'tiene tareo después del cese');
+  assert.equal((await agent.post(`/api/trabajadores/${id}/cese`).send({ fecha_cese: '2026-12-09', motivo_cese: 'XX' })).status, 400);
+  const ok = await agent.post(`/api/trabajadores/${id}/cese`).send({ fecha_cese: '2026-12-09', motivo_cese: 'término de obra', observacion: 'Fin de partida' });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.activo, false); assert.equal(ok.body.fecha_cese, '2026-12-09');
+  const [p] = (await agent.get(`/api/trabajadores/${id}/periodos`)).body;
+  assert.deepEqual([p.fecha_ingreso, p.fecha_cese, p.motivo_cese, p.observacion], ['2026-12-07', '2026-12-09', 'TÉRMINO DE OBRA', 'Fin de partida']);
+  const hoja9 = (await agent.get(`/api/asistencias?obra_id=${obra.id}&fecha=2026-12-09`)).body.filas.map((f) => f.trabajador_id);
+  const hoja10 = (await agent.get(`/api/asistencias?obra_id=${obra.id}&fecha=2026-12-10`)).body.filas.map((f) => f.trabajador_id);
+  assert.ok(hoja9.includes(id) && !hoja10.includes(id), 'aparece hasta su cese');
+  const sem = (await agent.get(`/api/asistencias/semana?obra_id=${obra.id}&fecha=2026-12-09`)).body;
+  const fila = sem.filas.find((f) => f.trabajador_id === id);
+  assert.ok(fila && fila.dias[3].cesado && !fila.dias[1].cesado, 'el resumen marca los días posteriores al cese');
+});
+
+test('CP68 Reingreso: exige una fecha posterior al cese y abre un periodo nuevo', async () => {
+  const t = (await agent.get('/api/trabajadores/dni/32000001')).body;
+  assert.equal((await agent.post(`/api/trabajadores/${t.id}/reingreso`).send({ fecha_ingreso: '2026-12-09' })).status, 400);
+  const r = await agent.post(`/api/trabajadores/${t.id}/reingreso`).send({ fecha_ingreso: '2026-12-14' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.activo, true); assert.equal(r.body.fecha_ingreso, '2026-12-14'); assert.equal(r.body.fecha_cese, null);
+  const ps = (await agent.get(`/api/trabajadores/${t.id}/periodos`)).body;
+  assert.deepEqual(ps.map((p) => [p.fecha_ingreso, p.fecha_cese]), [['2026-12-14', null], ['2026-12-07', '2026-12-09']]);
+  assert.equal((await agent.post(`/api/trabajadores/${t.id}/reingreso`).send({ fecha_ingreso: '2026-12-20' })).status, 409, 'ya está activo');
+});
+
+test('CP69 Carga masiva con cesados: sin fecha nueva solo corrige datos; con fecha posterior al cese registra el reingreso', async () => {
+  const t = (await agent.get('/api/trabajadores/dni/32000001')).body;
+  assert.equal((await agent.post(`/api/trabajadores/${t.id}/cese`).send({ fecha_cese: '2026-12-15', motivo_cese: 'RENUNCIA' })).status, 200);
+  const sinFecha = await plantillaLlena([{ DNI: '32000001', APELLIDOS: 'CESE PRUEBA', NOMBRES: 'ANA', CELULAR: '999111222' }]);
+  const v1 = await subirTrab(sinFecha);
+  assert.equal(v1.body.filas[0].estado, 'actualiza'); assert.match(v1.body.filas[0].avisos.join(' '), /sigue cesado/);
+  const mala = await plantillaLlena([{ DNI: '32000001', APELLIDOS: 'CESE PRUEBA', NOMBRES: 'ANA', 'FECHA DE INGRESO': '10/12/2026' }]);
+  assert.equal((await subirTrab(mala)).body.filas[0].estado, 'error');
+  const buena = await plantillaLlena([{ DNI: '32000001', APELLIDOS: 'CESE PRUEBA', NOMBRES: 'ANA', CATEGORÍA: 'AYUDANTE', 'FECHA DE INGRESO': '21/12/2026' }]);
+  const v2 = await subirTrab(buena);
+  assert.equal(v2.body.filas[0].estado, 'reingreso', JSON.stringify(v2.body.filas[0]));
+  assert.equal(v2.body.filas[0].categoria, 'PEON', 'AYUDANTE se lee como PEON');
+  assert.equal((await subirTrab(buena, '?confirmar=1')).body.reingresos, 1);
+  const ps = (await agent.get(`/api/trabajadores/${t.id}/periodos`)).body;
+  assert.equal(ps.length, 3); assert.equal(ps[0].fecha_ingreso, '2026-12-21');
 });

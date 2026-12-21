@@ -77,8 +77,12 @@ function calcularMes(e, { anio, mes, p, tasa, previos = {}, ajuste = {} }) {
   // Si ingresó dentro del mes, solo se pagan los días desde su ingreso (mes comercial de 30 días)
   const dm = diasDelMes(anio, mes);
   const ingresoEnMes = e.fecha_ingreso && Number(e.fecha_ingreso.slice(0, 4)) === anio && Number(e.fecha_ingreso.slice(5, 7)) === mes;
-  const diasCalendario = ingresoEnMes ? dm - Number(e.fecha_ingreso.slice(8, 10)) + 1 : dm;
-  const diasPagables = ingresoEnMes ? Math.min(30, diasCalendario) : 30;
+  // Si cesó dentro del mes, solo hasta el día de su cese
+  const ceseEnMes = !e.activo && e.fecha_cese && Number(e.fecha_cese.slice(0, 4)) === anio && Number(e.fecha_cese.slice(5, 7)) === mes;
+  const primerDia = ingresoEnMes ? Number(e.fecha_ingreso.slice(8, 10)) : 1;
+  const ultimoDia = ceseEnMes ? Number(e.fecha_cese.slice(8, 10)) : dm;
+  const diasCalendario = ultimoDia - primerDia + 1;
+  const diasPagables = ingresoEnMes || ceseEnMes ? Math.min(30, diasCalendario) : 30;
   const basico = Math.max(0, red((sueldo * (diasPagables - faltas)) / 30));
   const gratiDe = (m) => ((m === 7 || m === 12) ? red((rem * mesesGratificacion(anio, m, e.fecha_ingreso)) / 6) : 0);
   const grati = gratiDe(mes);
@@ -150,8 +154,9 @@ module.exports = function empleados(pool, { HttpError, ah }) {
   }
 
   async function empleadosDelMes(anio, mes) {
-    const { rows } = await pool.query(`SELECT * FROM trabajador WHERE tipo = 'EMPLEADO' AND activo
-      AND (fecha_ingreso IS NULL OR fecha_ingreso <= $1) ORDER BY apellidos, nombres`, [finDeMes(anio, mes)]);
+    const inicio = `${anio}-${String(mes).padStart(2, '0')}-01`;
+    const { rows } = await pool.query(`SELECT * FROM trabajador WHERE tipo = 'EMPLEADO' AND (activo OR fecha_cese >= $2)
+      AND (fecha_ingreso IS NULL OR fecha_ingreso <= $1) ORDER BY apellidos, nombres`, [finDeMes(anio, mes), inicio]);
     return rows;
   }
 

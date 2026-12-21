@@ -12,7 +12,7 @@ const COLUMNAS = [
   { k: 'apellidos', t: 'APELLIDOS', ancho: 24, req: true, ayuda: 'Apellido paterno y materno.' },
   { k: 'nombres', t: 'NOMBRES', ancho: 20, req: true },
   { k: 'tipo', t: 'TIPO', ancho: 11, lista: 'tipos', ayuda: 'OBRERO (planilla semanal) o EMPLEADO (planilla mensual). Vacío = OBRERO.' },
-  { k: 'categoria', t: 'CATEGORÍA', ancho: 12, lista: 'categorias', ayuda: 'Obligatoria para el obrero: OPERARIO, OFICIAL o AYUDANTE.' },
+  { k: 'categoria', t: 'CATEGORÍA', ancho: 12, lista: 'categorias', ayuda: 'Obligatoria para el obrero: CAPATAZ, OPERARIO, OFICIAL o PEON.' },
   { k: 'especialidad', t: 'ESPECIALIDAD', ancho: 16, lista: 'especialidades', ayuda: 'Obligatoria para el obrero.' },
   { k: 'obra', t: 'OBRA (CÓDIGO)', ancho: 13, lista: 'obras', ayuda: 'Código de la obra donde trabaja; aparece en su tareo.' },
   { k: 'cargo', t: 'CARGO', ancho: 18, ayuda: 'Solo empleados (obligatorio).' },
@@ -92,6 +92,7 @@ module.exports = function cargaTrabajadores(pool, { HttpError, ah, validarTrabaj
     ins.addRow(['CPAD · Carga masiva de trabajadores']).font = { bold: true, size: 13 };
     ins.addRow(['Una fila por trabajador, desde la fila 2 de la hoja «Trabajadores». Las columnas en rojo son obligatorias.']);
     ins.addRow(['Si el DNI ya existe en CPAD, se actualizan solo las celdas que llene; las vacías no borran datos.']);
+    ins.addRow(['Si el trabajador está cesado y pone una fecha de ingreso nueva (posterior al cese), se registra su reingreso.']);
     ins.addRow(['Antes de registrar, CPAD muestra la revisión fila por fila. Si una fila tiene error, no se registra ninguna.']);
     ins.addRow([]);
     COLUMNAS.forEach((c) => ins.addRow([c.req ? `${c.t} *` : c.t, c.ayuda || '']));
@@ -151,7 +152,7 @@ module.exports = function cargaTrabajadores(pool, { HttpError, ah, validarTrabaj
         if (c.num) { const x = Number(valor(raw)); if (!Number.isFinite(x)) errores.push(`${c.t.toLowerCase()} no es un número`); else b[c.k] = x; continue; }
         b[c.k] = texto(raw);
       }
-      if (b.categoria !== undefined) { const x = catPor.get(norm(b.categoria)); if (!x) errores.push(`categoría «${b.categoria}» no registrada`); else b.categoria_id = x.id; }
+      if (b.categoria !== undefined) { const x = catPor.get(norm(b.categoria)) || (norm(b.categoria) === 'ayudante' ? catPor.get('peon') : null); if (!x) errores.push(`categoría «${b.categoria}» no registrada`); else b.categoria_id = x.id; }
       if (b.especialidad !== undefined) { const x = espPor.get(norm(b.especialidad)); if (!x) errores.push(`especialidad «${b.especialidad}» no registrada`); else b.especialidad_id = x.id; }
       if (b.obra !== undefined) { const x = obraPor.get(norm(b.obra)); if (!x) errores.push(`obra «${b.obra}» no registrada o no activa`); else b.obra_id = x.id; }
       if (b.asignacion_familiar !== undefined) {
@@ -183,15 +184,25 @@ module.exports = function cargaTrabajadores(pool, { HttpError, ah, validarTrabaj
       if (!actual) return { ...fila, estado: 'nuevo', datos: t };
       const igual = (a, c) => (a == null || a === '' ? null : String(a)) === (c == null || c === '' ? null : String(c));
       const cambios = COMPARA.filter((k) => k in t && !igual(t[k], k === 'sueldo_mensual' && actual[k] != null ? Number(actual[k]) : actual[k]));
-      if (!actual.activo) fila.avisos.push('estaba dado de baja; se reactiva');
-      return { ...fila, estado: cambios.length || !actual.activo ? 'actualiza' : 'sin_cambios', cambios: cambios.map((k) => ETIQUETA[k] || k), id: actual.id, datos: t };
+      if (!actual.activo) {
+        // Cesado: con una fecha de ingreso nueva (posterior al cese) es un reingreso; sin ella solo se corrigen sus datos
+        const cese = actual.fecha_cese ? String(actual.fecha_cese).slice(0, 10) : null;
+        const dmy = (x) => `${x.slice(8, 10)}/${x.slice(5, 7)}/${x.slice(0, 4)}`;
+        if (b.fecha_ingreso && cambios.includes('fecha_ingreso')) {
+          if (cese && b.fecha_ingreso <= cese) return { ...fila, estado: 'error', errores: [`cesó el ${dmy(cese)}; la nueva fecha de ingreso debe ser posterior`] };
+          fila.avisos.push(`reingresa; cesó el ${cese ? dmy(cese) : '—'}`);
+          return { ...fila, estado: 'reingreso', cambios: cambios.map((k) => ETIQUETA[k] || k), id: actual.id, datos: t, activar: true };
+        }
+        fila.avisos.push(`está cesado${cese ? ` desde el ${dmy(cese)}` : ''}; sigue cesado (para reingresarlo ponga su nueva fecha de ingreso)`);
+      }
+      return { ...fila, estado: cambios.length ? 'actualiza' : 'sin_cambios', cambios: cambios.map((k) => ETIQUETA[k] || k), id: actual.id, datos: t };
     });
     const cuenta_ = (e) => filas.filter((f) => f.estado === e).length;
-    return { filas, resumen: { filas: filas.length, nuevos: cuenta_('nuevo'), actualiza: cuenta_('actualiza'), sin_cambios: cuenta_('sin_cambios'), errores: cuenta_('error') } };
+    return { filas, resumen: { filas: filas.length, nuevos: cuenta_('nuevo'), actualiza: cuenta_('actualiza'), reingresos: cuenta_('reingreso'), sin_cambios: cuenta_('sin_cambios'), errores: cuenta_('error') } };
   }
 
   const confirmado = (q) => ['1', 'true', 'si'].includes(String(q.confirmar || '').toLowerCase());
-  const publica = (v) => ({ ...v, filas: v.filas.map(({ datos, id, ...f }) => f) });
+  const publica = (v) => ({ ...v, filas: v.filas.map(({ datos, id, activar, ...f }) => f) });
 
   r.post('/', crudo, ah(async (req, res) => {
     const v = await analizar(req.body);
@@ -204,13 +215,13 @@ module.exports = function cargaTrabajadores(pool, { HttpError, ah, validarTrabaj
         const cols = Object.keys(f.datos);
         await cx.query(`INSERT INTO trabajador (${cols.join(',')}) VALUES (${cols.map((_, i) => '$' + (i + 1)).join(',')})`, cols.map((c) => f.datos[c]));
       }
-      for (const f of v.filas.filter((x) => x.estado === 'actualiza')) {
+      for (const f of v.filas.filter((x) => x.estado === 'actualiza' || x.estado === 'reingreso')) {
         const cols = Object.keys(f.datos).filter((c) => c !== 'dni');
-        await cx.query(`UPDATE trabajador SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')}, activo = TRUE WHERE id = $1`, [f.id, ...cols.map((c) => f.datos[c])]);
+        await cx.query(`UPDATE trabajador SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')}${f.activar ? ', activo = TRUE' : ''} WHERE id = $1`, [f.id, ...cols.map((c) => f.datos[c])]);
       }
       await cx.query('COMMIT');
     } catch (e) { await cx.query('ROLLBACK'); throw e; } finally { cx.release(); }
-    res.status(201).json({ registrados: v.resumen.nuevos, actualizados: v.resumen.actualiza, sin_cambios: v.resumen.sin_cambios, filas: v.filas.length });
+    res.status(201).json({ registrados: v.resumen.nuevos, actualizados: v.resumen.actualiza, reingresos: v.resumen.reingresos, sin_cambios: v.resumen.sin_cambios, filas: v.filas.length });
   }));
 
   return r;

@@ -299,3 +299,83 @@ CREATE TABLE IF NOT EXISTS boleta_mensual (
   PRIMARY KEY (anio, mes, trabajador_id),
   FOREIGN KEY (anio, mes) REFERENCES planilla_mensual(anio, mes) ON DELETE CASCADE
 );
+
+-- ---------- v1.2.0 · Ceses y reingresos: historial de periodos laborales ----------
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS fecha_cese  DATE;
+ALTER TABLE trabajador ADD COLUMN IF NOT EXISTS motivo_cese VARCHAR(40);
+
+-- Un periodo por cada ingreso: se cierra con el cese y un reingreso abre uno nuevo con su propia fecha de ingreso
+CREATE TABLE IF NOT EXISTS periodo_laboral (
+  id             SERIAL PRIMARY KEY,
+  trabajador_id  INTEGER NOT NULL REFERENCES trabajador(id) ON DELETE CASCADE,
+  fecha_ingreso  DATE NOT NULL,
+  fecha_cese     DATE,
+  motivo_cese    VARCHAR(40),
+  observacion    VARCHAR(200),
+  creado_en      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_periodo UNIQUE (trabajador_id, fecha_ingreso),
+  CONSTRAINT ck_periodo_fechas CHECK (fecha_cese IS NULL OR fecha_cese >= fecha_ingreso)
+);
+CREATE INDEX IF NOT EXISTS ix_periodo_trabajador ON periodo_laboral(trabajador_id);
+
+-- El periodo vigente se mantiene desde la ficha, por cualquier vía (formulario, carga masiva o importación):
+-- alta con ingreso → abre periodo; baja → lo cierra; reactivación → abre uno nuevo; corrección del ingreso → ajusta el último
+CREATE OR REPLACE FUNCTION fn_trabajador_baja() RETURNS TRIGGER AS $$
+BEGIN
+  IF OLD.activo AND NOT NEW.activo AND NEW.fecha_cese IS NULL THEN
+    NEW.fecha_cese := (now() AT TIME ZONE 'America/Lima')::date;
+    NEW.motivo_cese := COALESCE(NEW.motivo_cese, 'OTRO');
+  END IF;
+  IF NEW.activo AND NOT OLD.activo THEN NEW.fecha_cese := NULL; NEW.motivo_cese := NULL; END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION fn_trabajador_periodo() RETURNS TRIGGER AS $$
+DECLARE ultimo INTEGER;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.fecha_ingreso IS NOT NULL THEN
+      INSERT INTO periodo_laboral (trabajador_id, fecha_ingreso, fecha_cese, motivo_cese)
+      VALUES (NEW.id, NEW.fecha_ingreso, CASE WHEN NEW.activo THEN NULL ELSE NEW.fecha_cese END, CASE WHEN NEW.activo THEN NULL ELSE NEW.motivo_cese END)
+      ON CONFLICT (trabajador_id, fecha_ingreso) DO NOTHING;
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT id INTO ultimo FROM periodo_laboral WHERE trabajador_id = NEW.id ORDER BY fecha_ingreso DESC LIMIT 1;
+  IF NEW.activo AND NOT OLD.activo THEN
+    -- Reingreso: nuevo periodo con la nueva fecha de ingreso
+    IF NEW.fecha_ingreso IS NOT NULL THEN
+      INSERT INTO periodo_laboral (trabajador_id, fecha_ingreso) VALUES (NEW.id, NEW.fecha_ingreso)
+      ON CONFLICT (trabajador_id, fecha_ingreso) DO UPDATE SET fecha_cese = NULL, motivo_cese = NULL;
+    END IF;
+  ELSIF OLD.activo AND NOT NEW.activo THEN
+    IF ultimo IS NULL AND NEW.fecha_ingreso IS NOT NULL THEN
+      INSERT INTO periodo_laboral (trabajador_id, fecha_ingreso, fecha_cese, motivo_cese) VALUES (NEW.id, NEW.fecha_ingreso, NEW.fecha_cese, NEW.motivo_cese);
+    ELSIF ultimo IS NOT NULL THEN
+      UPDATE periodo_laboral SET fecha_cese = NEW.fecha_cese, motivo_cese = NEW.motivo_cese WHERE id = ultimo;
+    END IF;
+  ELSIF NEW.fecha_ingreso IS DISTINCT FROM OLD.fecha_ingreso AND NEW.fecha_ingreso IS NOT NULL THEN
+    IF ultimo IS NULL THEN
+      INSERT INTO periodo_laboral (trabajador_id, fecha_ingreso, fecha_cese, motivo_cese)
+      VALUES (NEW.id, NEW.fecha_ingreso, CASE WHEN NEW.activo THEN NULL ELSE NEW.fecha_cese END, CASE WHEN NEW.activo THEN NULL ELSE NEW.motivo_cese END);
+    ELSE
+      UPDATE periodo_laboral SET fecha_ingreso = NEW.fecha_ingreso WHERE id = ultimo;
+    END IF;
+  ELSIF NOT NEW.activo AND (NEW.fecha_cese IS DISTINCT FROM OLD.fecha_cese OR NEW.motivo_cese IS DISTINCT FROM OLD.motivo_cese) AND ultimo IS NOT NULL THEN
+    UPDATE periodo_laboral SET fecha_cese = NEW.fecha_cese, motivo_cese = NEW.motivo_cese WHERE id = ultimo;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS tg_trabajador_baja ON trabajador;
+CREATE TRIGGER tg_trabajador_baja BEFORE UPDATE ON trabajador FOR EACH ROW EXECUTE FUNCTION fn_trabajador_baja();
+DROP TRIGGER IF EXISTS tg_trabajador_periodo ON trabajador;
+CREATE TRIGGER tg_trabajador_periodo AFTER INSERT OR UPDATE ON trabajador FOR EACH ROW EXECUTE FUNCTION fn_trabajador_periodo();
+
+-- Trabajadores registrados antes de v1.2.0: un periodo con su ingreso actual
+INSERT INTO periodo_laboral (trabajador_id, fecha_ingreso, fecha_cese, motivo_cese)
+SELECT t.id, t.fecha_ingreso, CASE WHEN t.activo THEN NULL ELSE t.fecha_cese END, CASE WHEN t.activo THEN NULL ELSE t.motivo_cese END
+  FROM trabajador t
+ WHERE t.fecha_ingreso IS NOT NULL AND NOT EXISTS (SELECT 1 FROM periodo_laboral p WHERE p.trabajador_id = t.id);

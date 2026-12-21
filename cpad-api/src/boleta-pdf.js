@@ -4,7 +4,7 @@ const PDFDocument = require('pdfkit');
 
 const n2 = (v) => Number(v || 0).toFixed(2);
 const fecha = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '-');
-const CARGO = { CAPATAZ: 'Capataz', OPERARIO: 'Operario', OFICIAL: 'Oficial', AYUDANTE: 'Peón' };
+const CARGO = { CAPATAZ: 'Capataz', OPERARIO: 'Operario', OFICIAL: 'Oficial', PEON: 'Peón' };
 const AZUL = '#1f4e8c';
 const GRIS = '#e6e6e6';
 
