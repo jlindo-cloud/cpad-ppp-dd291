@@ -26,6 +26,7 @@ Scrum con un Sprint 0 de análisis (semanas 1 a 3) y sprints de dos semanas. Cad
 | [v0.10.0](../../tree/v0.10.0) | Sprint 5 · semana 13 | Sistema preparado para publicarse en la nube: función de Vercel, base en Supabase con migración automática (HU15) |
 | [v0.11.0](../../tree/v0.11.0) | Sprint 6 · semana 14 | Planilla mensual de empleados con AFP/ONP, gratificaciones y renta de 5ta (HU18); tramas de SCTR y Vida Ley para renovación e inclusión (HU17); panel de la obra; ficha completa del trabajador |
 | [v1.0.0](../../tree/v1.0.0) | Sprint 6 · semana 15 | Release 1.0: pruebas de aceptación con el Product Owner (19/12/2026) y paso a producción en Vercel y Supabase |
+| [v1.1.0](../../tree/v1.1.0) | Mantenimiento en producción | Alta y edición de obras (con su semana 1) y carga masiva de trabajadores con la plantilla de CPAD en Excel; 66 pruebas |
 
 ## Estructura
 

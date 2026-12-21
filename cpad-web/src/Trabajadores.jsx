@@ -3,7 +3,6 @@ import { api } from './api.js';
 import Categoria from './Categoria.jsx';
 import { Aviso, Campo, Encabezado, Icono } from './ui.jsx';
 
-const pista = (e) => (e.dni && /^\d{7}$/.test(e.dni) ? ' Si el DNI empieza con 0, es posible que Excel lo haya quitado: verifícalo en el documento.' : '');
 const VACIO = { tipo: 'OBRERO', dni: '', apellidos: '', nombres: '', categoria_id: '', especialidad_id: '', obra_id: '', cargo: '', sueldo_mensual: '',
   afiliacion: 'ONP', comision_afp: 'MIXTA', asignacion_familiar: false, fecha_ingreso: '', fecha_nacimiento: '', sexo: '', estado_civil: '',
   correo: '', celular: '', pais_nacimiento: 'PERU', banco: '', cuenta_bancaria: '', cuspp: '' };
@@ -89,44 +88,97 @@ function FichaTrabajador({ maestros, inicial, alGuardar, cancelar }) {
   );
 }
 
-function PegarPadron({ maestros, alGuardar }) {
-  const [texto, setTexto] = useState('');
-  const [obra, setObra] = useState(maestros.obras[0]?.codigo ?? '');
-  const [errores, setErrores] = useState([]);
+const ESTADO = {
+  nuevo: ['Nuevo', 'bg-[#eef6f1] text-[#1f5c39]'],
+  actualiza: ['Actualiza datos', 'bg-[#eef3fb] text-[#1f4e8c]'],
+  sin_cambios: ['Sin cambios', 'bg-fondo text-tinta-2'],
+  error: ['Error', 'bg-[#fcf0ed] text-coez-osc'],
+};
+
+async function subir(archivo, q = '') {
+  const r = await fetch(`/api/importaciones/trabajadores${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: archivo });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) window.dispatchEvent(new Event('cpad:sin-sesion'));
+  if (!r.ok) { const e = new Error(d.error || `Error ${r.status}`); e.datos = d; throw e; }
+  return d;
+}
+
+/** Carga masiva con la plantilla de CPAD: todos los datos que necesitan la boleta, el tareo y los seguros. */
+function CargaMasiva({ alGuardar }) {
+  const [archivo, setArchivo] = useState(null);
+  const [vista, setVista] = useState(null);
   const [error, setError] = useState('');
-  const filas = texto.split(/\r?\n/).map((l) => l.split('\t').map((c) => c.trim())).filter((c) => c.some(Boolean));
-  const datos = filas.length && !/^\d+$/.test(filas[0][0]) ? filas.slice(1) : filas; // omite la fila de títulos
-  async function cargar() {
-    setErrores([]); setError('');
-    const lote = datos.map(([dni, apellidos, nombres, categoria, especialidad]) => ({ dni, apellidos, nombres, categoria, especialidad, obra: obra || null }));
-    try {
-      const r = await api.post('/trabajadores/lote', { trabajadores: lote });
-      setTexto(''); alGuardar(`Padrón cargado: ${r.insertados} trabajadores.`);
-    } catch (e) { setError(e.message); setErrores(e.datos?.errores || []); }
+  const [ocupado, setOcupado] = useState(false);
+  async function leer(f) {
+    setArchivo(f); setVista(null); setError('');
+    if (!f) return;
+    setOcupado(true);
+    try { setVista(await subir(f)); } catch (e) { setError(e.message); if (e.datos?.filas) setVista(e.datos); } finally { setOcupado(false); }
   }
+  async function confirmar() {
+    setOcupado(true); setError('');
+    try {
+      const r = await subir(archivo, '?confirmar=1');
+      setArchivo(null); setVista(null);
+      alGuardar(`Carga masiva: ${r.registrados} trabajadores nuevos, ${r.actualizados} actualizados y ${r.sin_cambios} sin cambios.`);
+    } catch (e) { setError(e.message); if (e.datos?.filas) setVista(e.datos); } finally { setOcupado(false); }
+  }
+  const r = vista?.resumen;
+  const puede = r && !r.errores && r.nuevos + r.actualiza > 0;
   return (
     <div className="mb-5 rounded-lg border border-linea-2 bg-hoja p-5 shadow-[0_1px_2px_rgba(29,42,54,0.06)]">
-      <h2 className="titulo text-[17px]">Pegar padrón desde Excel</h2>
-      <p className="mb-3 mt-1 max-w-[75ch] text-tinta-2">Copia de Excel las columnas DNI, apellidos, nombres, categoría y especialidad, en ese orden, y pégalas aquí. Si una fila tiene un error no se registra ninguna.</p>
-      <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={6} placeholder={'12345678\tPÉREZ QUISPE\tJUAN CARLOS\tOPERARIO\tELECTRICIDAD'}
-        className="num w-full rounded-md border border-linea-2 bg-white p-2.5 text-[13px] hover:border-tinta-2" />
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <select value={obra} onChange={(e) => setObra(e.target.value)} className="campo">
-          {maestros.obras.map((o) => <option key={o.id} value={o.codigo}>Asignar a {o.codigo}</option>)}
-        </select>
-        <button onClick={cargar} disabled={!datos.length} className="btn-primario">
-          Cargar {datos.length || ''} {datos.length === 1 ? 'trabajador' : 'trabajadores'}
-        </button>
+      <h2 className="titulo text-[17px]">Carga masiva de trabajadores</h2>
+      <p className="mb-3 mt-1 max-w-[90ch] text-tinta-2">
+        Descarga la plantilla, llena un trabajador por fila y súbela. Lleva los datos de la boleta (DNI, nombres, categoría, obra, fecha de ingreso,
+        pensión, banco y cuenta) y los que piden el SCTR y Vida Ley. Si el DNI ya existe, solo se actualizan las celdas llenas. Nada se registra hasta confirmar.
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <a href="/api/importaciones/trabajadores/plantilla" download className="btn-secundario"><Icono n="planilla" />Descargar plantilla</a>
+        <label className="btn-secundario cursor-pointer">
+          <Icono n="importar" />{archivo ? 'Cambiar archivo' : 'Subir plantilla llena'}
+          <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only"
+            onChange={(e) => { leer(e.target.files[0] || null); e.target.value = ''; }} />
+        </label>
+        {archivo && <span className="text-[13px]">{archivo.name}</span>}
+        {ocupado && <span className="text-[13px] text-tinta-2">Leyendo…</span>}
+        {puede && <button onClick={confirmar} disabled={ocupado} className="btn-primario ml-auto">
+          <Icono n="ok" />Registrar {r.nuevos} nuevos y actualizar {r.actualiza}</button>}
       </div>
-      {error && (
-        <Aviso tono="error" icono="alerta" className="mt-4">
-          {error}
-          {!!errores.length && (
-            <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
-              {errores.map((e) => <li key={e.fila}>Fila {e.fila} (DNI {e.dni || 'vacío'}): {e.errores.join('; ')}.{pista(e)}</li>)}
-            </ul>
-          )}
-        </Aviso>
+      {error && <Aviso tono="error" icono="alerta" className="mt-4">{error}</Aviso>}
+      {vista && (
+        <div className="mt-4 overflow-hidden rounded-lg border border-linea-2">
+          <dl className="num grid grid-cols-2 border-b border-linea-2 md:grid-cols-4">
+            {[['Nuevos', r.nuevos], ['Actualizan datos', r.actualiza], ['Sin cambios', r.sin_cambios], ['Con error', r.errores]].map(([k, v], i) => (
+              <div key={k} className="border-linea px-4 py-3 [&:not(:first-child)]:border-l">
+                <dt className="text-[11.5px] text-tinta-2">{k}</dt>
+                <dd className={`titulo mt-0.5 text-[22px] leading-none ${i === 3 && v ? 'text-coez' : ''}`}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="max-h-[420px] overflow-auto">
+            <table className="tabla w-full min-w-[980px]">
+              <thead><tr><th className="w-14 text-right">Fila</th><th>Estado</th><th>DNI</th><th>Apellidos y nombres</th><th>Categoría o cargo</th><th>Obra</th><th>Pensión</th><th>Observaciones</th></tr></thead>
+              <tbody>
+                {vista.filas.map((f) => (
+                  <tr key={f.fila} className="align-top">
+                    <td className="num text-right text-tinta-2">{f.fila}</td>
+                    <td><span className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] font-medium ${ESTADO[f.estado][1]}`}>{ESTADO[f.estado][0]}</span></td>
+                    <td className="num dato-personal">{f.dni}</td>
+                    <td className="dato-personal">{f.apellidos}{f.nombres ? `, ${f.nombres}` : ''}</td>
+                    <td className="text-[13px]">{f.tipo === 'EMPLEADO' ? f.cargo : cap(f.categoria)}</td>
+                    <td className="num text-[13px]">{f.obra || '—'}</td>
+                    <td className="text-[13px]">{f.afiliacion || '—'}</td>
+                    <td className="text-[13px]">
+                      {f.errores.map((e) => <div key={e} className="text-coez-osc">{e}</div>)}
+                      {f.cambios?.length > 0 && <div>Cambia: {f.cambios.join(', ')}</div>}
+                      {f.avisos.map((e) => <div key={e} className="text-[#7a4c0b]">{e}</div>)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -168,13 +220,13 @@ export default function Trabajadores() {
       <Encabezado titulo="Trabajadores" detalle={`${filas.length} trabajadores activos${q ? ' que coinciden con la búsqueda' : ''}`}>
         <div className="flex flex-wrap items-center gap-2">
           {boton('nuevo', 'Nuevo trabajador', 'mas')}
-          {boton('pegar', 'Pegar padrón desde Excel', 'pegar')}
+          {boton('carga', 'Carga masiva (Excel)', 'importar')}
         </div>
       </Encabezado>
       {aviso && <Aviso tono="ok" icono="ok" className="mb-4">{aviso}</Aviso>}
       {maestros && panel === 'nuevo' && !editando && <FichaTrabajador maestros={maestros} alGuardar={listo} />}
       {maestros && editando && <FichaTrabajador key={editando.id} maestros={maestros} inicial={editando} alGuardar={listo} cancelar={() => setEditando(null)} />}
-      {maestros && panel === 'pegar' && <PegarPadron maestros={maestros} alGuardar={listo} />}
+      {panel === 'carga' && <CargaMasiva alGuardar={listo} />}
       <div className="overflow-hidden rounded-lg border border-linea-2 bg-hoja shadow-[0_1px_2px_rgba(29,42,54,0.06)]">
         <div className="flex items-center gap-2 border-b border-linea-2 px-4 py-2.5">
           <Icono n="buscar" className="size-4 text-tinta-2" />
@@ -201,7 +253,7 @@ export default function Trabajadores() {
                 <td className="whitespace-nowrap text-right"><button onClick={() => { setEditando(t); window.scrollTo(0, 0); }} className="btn-quieto mr-1 h-7 text-[13px] opacity-70 group-hover:opacity-100 focus:opacity-100">Editar ficha</button><button onClick={() => darDeBaja(t)} className="btn-quieto h-7 text-[13px] opacity-70 group-hover:opacity-100 focus:opacity-100">Dar de baja</button></td>
               </tr>
             ))}
-            {!filas.length && <tr><td colSpan="7" className="py-10 text-center text-tinta-2">No hay trabajadores que coincidan. Regístralos con “Nuevo trabajador” o “Pegar padrón desde Excel”.</td></tr>}
+            {!filas.length && <tr><td colSpan="7" className="py-10 text-center text-tinta-2">No hay trabajadores que coincidan. Regístralos con “Nuevo trabajador” o con la “Carga masiva (Excel)”.</td></tr>}
           </tbody>
         </table>
         </div>

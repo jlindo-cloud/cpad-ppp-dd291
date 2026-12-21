@@ -913,3 +913,66 @@ test('CP63 HU17: la inclusión solo lleva al personal que ingresó en el rango',
   assert.equal((await agent.get('/api/seguros/trama/revision?tipo=VIDALEY&movimiento=INCLUSION')).status, 400, 'la inclusión pide la fecha desde');
   assert.deepEqual(separarApellidos('SAN MARTIN LOPEZ'), { paterno: 'SAN MARTIN', materno: 'LOPEZ' });
 });
+
+// ---------- v1.1.0 · alta de obras y carga masiva de trabajadores ----------
+
+test('CP64 Obras: se registra una obra nueva con su semana 1 (lunes) y se edita', async () => {
+  const mal = await agent.post('/api/obras').send({ codigo: 'OBRA2', nombre: 'Obra de prueba', semana_base: '2026-12-08' });
+  assert.equal(mal.status, 400, 'la semana 1 debe empezar un lunes');
+  const n = await agent.post('/api/obras').send({ codigo: 'OBRA2', nombre: 'Obra de prueba', semana_base: '2026-12-07', hora_ingreso: '07:30', hora_salida: '17:00' });
+  assert.equal(n.status, 201);
+  assert.equal(n.body.semana_base, '2026-12-07');
+  const e = await agent.put(`/api/obras/${n.body.id}`).send({ codigo: 'OBRA2', nombre: 'Obra de prueba editada', centro_costo: 'CC OBRA2', semana_base: '2026-12-07' });
+  assert.equal(e.status, 200);
+  assert.equal(e.body.centro_costo, 'CC OBRA2');
+  assert.ok((await agent.get('/api/obras?activo=true')).body.some((o) => o.codigo === 'OBRA2'));
+});
+
+async function plantillaLlena(filas) {
+  const r = await agent.get('/api/importaciones/trabajadores/plantilla').buffer(true).parse((res, cb) => { const d = []; res.on('data', (c) => d.push(c)); res.on('end', () => cb(null, Buffer.concat(d))); });
+  assert.equal(r.status, 200);
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(r.body);
+  const ws = wb.getWorksheet('Trabajadores');
+  const pos = {}; ws.getRow(1).eachCell((c, i) => { pos[String(c.value).replace(' *', '')] = i; });
+  filas.forEach((f, j) => Object.entries(f).forEach(([k, v]) => { ws.getCell(j + 2, pos[k]).value = v; }));
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+const subirTrab = (buf, q = '') => agent.post('/api/importaciones/trabajadores' + q).set('Content-Type', 'application/octet-stream').send(buf);
+
+test('CP65 Carga masiva: la plantilla trae las listas y la vista previa no registra nada', async () => {
+  const buf = await plantillaLlena([
+    { DNI: '31000001', APELLIDOS: 'QUISPE MAMANI', NOMBRES: 'ROSA', CATEGORÍA: 'OFICIAL', ESPECIALIDAD: 'ELECTRICIDAD', 'OBRA (CÓDIGO)': 'OBRA2',
+      'FECHA DE INGRESO': '07/12/2026', 'FECHA DE NACIMIENTO': '15/03/1990', SEXO: 'F', 'ESTADO CIVIL': 'SOLTERO', AFILIACIÓN: 'AFP PRIMA', 'COMISIÓN AFP': 'FLUJO',
+      CUSPP: '123456ABCDE1', BANCO: 'BCP', 'CUENTA BANCARIA': '19100000000001' },
+    { DNI: '3100002', APELLIDOS: 'ROJAS PAREDES', NOMBRES: 'LUIS', CATEGORÍA: 'AYUDANTE', ESPECIALIDAD: 'ELECTRICIDAD', 'OBRA (CÓDIGO)': 'OBRA2', 'FECHA DE INGRESO': '14/12/2026' },
+  ]);
+  const v = await subirTrab(buf);
+  assert.equal(v.status, 200, JSON.stringify(v.body));
+  assert.deepEqual(v.body.resumen, { filas: 2, nuevos: 2, actualiza: 0, sin_cambios: 0, errores: 0 });
+  assert.equal(v.body.filas[1].dni, '03100002', 'completa el cero inicial');
+  assert.equal((await agent.get('/api/trabajadores/dni/31000001')).status, 404, 'la vista previa no registra');
+});
+
+test('CP66 Carga masiva: registra los nuevos, actualiza por DNI sin borrar datos y rechaza el archivo con errores', async () => {
+  const buf = await plantillaLlena([
+    { DNI: '31000001', APELLIDOS: 'QUISPE MAMANI', NOMBRES: 'ROSA', CATEGORÍA: 'OFICIAL', ESPECIALIDAD: 'ELECTRICIDAD', 'OBRA (CÓDIGO)': 'OBRA2',
+      'FECHA DE INGRESO': '07/12/2026', 'FECHA DE NACIMIENTO': '15/03/1990', AFILIACIÓN: 'PRIMA', 'COMISIÓN AFP': 'FLUJO', CUSPP: '123456ABCDE1', BANCO: 'BCP', 'CUENTA BANCARIA': '19100000000001' },
+  ]);
+  const ok = await subirTrab(buf, '?confirmar=1');
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  const t = (await agent.get('/api/trabajadores/dni/31000001')).body;
+  assert.equal(t.afiliacion, 'AFP PRIMA'); assert.equal(t.fecha_ingreso, '2026-12-07'); assert.equal(t.obra, 'OBRA2');
+  const cambio = await plantillaLlena([{ DNI: '31000001', APELLIDOS: 'QUISPE MAMANI', NOMBRES: 'ROSA', CELULAR: '987654321' }]);
+  const v = await subirTrab(cambio);
+  assert.equal(v.body.filas[0].estado, 'actualiza');
+  assert.deepEqual(v.body.filas[0].cambios, ['celular']);
+  assert.equal((await subirTrab(cambio, '?confirmar=1')).status, 201);
+  const t2 = (await agent.get('/api/trabajadores/dni/31000001')).body;
+  assert.equal(t2.celular, '987654321'); assert.equal(t2.cuenta_bancaria, '19100000000001', 'las celdas vacías no borran datos');
+  const malo = await plantillaLlena([{ DNI: '31000003', APELLIDOS: 'TORRES', NOMBRES: 'ANA', CATEGORÍA: 'OPERARIO', ESPECIALIDAD: 'ELECTRICIDAD', 'OBRA (CÓDIGO)': 'NOEXISTE' }]);
+  const r = await subirTrab(malo, '?confirmar=1');
+  assert.equal(r.status, 400);
+  assert.match(r.body.filas[0].errores.join(' '), /obra «NOEXISTE»/);
+  assert.match(r.body.filas[0].errores.join(' '), /fecha de ingreso/);
+  assert.equal((await agent.get('/api/trabajadores/dni/31000003')).status, 404);
+});

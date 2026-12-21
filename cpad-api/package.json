@@ -1,6 +1,6 @@
 {
   "name": "cpad-api",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "CPAD - API REST del módulo de asistencia y planilla (Sprint 1: maestros)",
   "main": "index.js",
   "scripts": {

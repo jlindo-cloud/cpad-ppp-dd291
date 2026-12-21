@@ -70,7 +70,8 @@ function Aplicacion({ usuario, salir }) {
   const [obras, setObras] = useState([]);
   const [obraId, setObraId] = useState('');
   const [fecha, setFecha] = useState(q.get('fecha') || hoyLima());
-  useEffect(() => { api.get('/obras?activo=true').then((o) => { setObras(o); if (o[0]) setObraId(String(o[0].id)); }); }, []);
+  const recargarObras = () => api.get('/obras?activo=true').then((o) => { setObras(o); setObraId((id) => (o.some((x) => String(x.id) === id) ? id : o[0] ? String(o[0].id) : '')); });
+  useEffect(() => { recargarObras(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { Componente } = visibles.find((s) => s.id === actual) || visibles[0];
   const lectura = usuario.rol !== 'ADMINISTRADOR' && SOLO_LECTURA[actual];
@@ -122,14 +123,14 @@ function Aplicacion({ usuario, salir }) {
             <button onClick={salir} title="Cerrar sesión" aria-label="Cerrar sesión" className="ml-auto grid size-8 place-items-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"><Icono n="salir" className="size-[18px]" /></button>
           </div>
           <div className="mt-3 text-white/80">COEZ PERÚ E.I.R.L.</div>
-          <div className="mt-0.5">Versión 1.0</div>
+          <div className="mt-0.5">Versión 1.1</div>
         </div>
         </div>
       </nav>
       <main className="min-w-0 flex-1 px-4 py-6 md:px-8 md:py-7">
         <div className="mx-auto max-w-[1320px]">
           {lectura && <Aviso icono="candado" className="mb-4">Modo consulta: con el rol {ROLES[usuario.rol].nombre.toLowerCase()} puedes ver {lectura}, pero no modificarlo{usuario.rol === 'GERENTE' && actual === 'planilla' ? '. Sí puedes registrar o anular la planilla de la semana' : ''}.</Aviso>}
-          <Componente usuario={usuario} obras={obras} obra={obra} obraId={obraId} setObraId={setObraId} fecha={fecha} setFecha={setFecha} ir={ir} />
+          <Componente usuario={usuario} recargarObras={recargarObras} obras={obras} obra={obra} obraId={obraId} setObraId={setObraId} fecha={fecha} setFecha={setFecha} ir={ir} />
         </div>
       </main>
     </div>

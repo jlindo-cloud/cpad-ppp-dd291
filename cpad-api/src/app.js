@@ -216,7 +216,7 @@ function createApp(pool, { staticDir } = {}) {
 
   app.get('/api/salud', ah(async (_req, res) => {
     await pool.query('SELECT 1');
-    res.json({ estado: 'ok', servicio: 'cpad-api', version: '1.0.0' });
+    res.json({ estado: 'ok', servicio: 'cpad-api', version: '1.1.0' });
   }));
 
   app.use('/api/categorias', crud(pool, 'categoria', validarCatalogo, { order: 'nombre' }));
@@ -287,6 +287,7 @@ function createApp(pool, { staticDir } = {}) {
   const asistencias = require('./asistencia')(pool, { HttpError, ah });
   app.use('/api/asistencias', asistencias);
   const planillas = require('./planilla')(pool, { HttpError, ah, resumenSemana: asistencias.resumenSemana, obraActiva: asistencias.obraActiva });
+  app.use('/api/importaciones/trabajadores', require('./carga-trabajadores')(pool, { HttpError, ah, validarTrabajador }));
   app.use('/api/importaciones', require('./importacion')(pool, { HttpError, ah, planillas }));
   app.use('/api/planillas', planillas);
   app.use('/api/empleados', require('./empleados')(pool, { HttpError, ah }));
