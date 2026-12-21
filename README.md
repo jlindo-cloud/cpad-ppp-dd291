@@ -55,7 +55,8 @@ Los datos personales de los trabajadores de la obra no se publican en este repos
 
 La interfaz se publica en Vercel como sitio estático y la API como una función sin servidor (`api/index.js`); la base de datos es PostgreSQL en Supabase. La configuración está en `vercel.json`.
 
-1. En Supabase, crear el proyecto (región São Paulo) y copiar la cadena de conexión del *pooler* de transacciones (puerto 6543).
+1. En Supabase, crear el proyecto (región América; quedó en us-west-2, Oregón) y copiar la cadena de conexión del *pooler* de transacciones (puerto 6543).
+   La región de las funciones de Vercel (`regions` en `vercel.json`) debe ser la misma zona de la base: `pdx1` para us-west-2.
 2. En Vercel, importar este repositorio y definir las variables de entorno:
    - `DATABASE_URL`: la cadena de conexión de Supabase.
    - `CPAD_ADMIN_CLAVE`: la clave inicial del usuario `admin` (mínimo 8 caracteres, con letras y números).

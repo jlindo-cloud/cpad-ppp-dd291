@@ -4,7 +4,7 @@
   "installCommand": "npm ci --prefix cpad-api --omit=dev && npm ci --prefix cpad-web",
   "buildCommand": "npm run build --prefix cpad-web",
   "outputDirectory": "cpad-web/dist",
-  "regions": ["gru1"],
+  "regions": ["pdx1"],
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
