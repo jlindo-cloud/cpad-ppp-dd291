@@ -122,7 +122,7 @@ function Aplicacion({ usuario, salir }) {
             <button onClick={salir} title="Cerrar sesión" aria-label="Cerrar sesión" className="ml-auto grid size-8 place-items-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"><Icono n="salir" className="size-[18px]" /></button>
           </div>
           <div className="mt-3 text-white/80">COEZ PERÚ E.I.R.L.</div>
-          <div className="mt-0.5">Versión 0.11</div>
+          <div className="mt-0.5">Versión 1.0</div>
         </div>
         </div>
       </nav>
